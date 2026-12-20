@@ -114,7 +114,11 @@ async function autoQuiz(c) {
         const bucket = q.level === 'B1' || q.level === 'B2' ? 'B2' : 'A2';
         const item = C.quizzes[bucket].find((x) => x.text === q.text);
         if (!item) throw new Error('question not found in content: ' + q.text);
-        const r = await act(c.code, c.pid, { type: 'quizAnswer', option: item.answer });
+        // Options are shuffled per round, so locate the correct option by its text.
+        const correctText = item.options[item.answer];
+        const option = q.options.indexOf(correctText);
+        if (option < 0) throw new Error('correct option missing after shuffle: ' + correctText);
+        const r = await act(c.code, c.pid, { type: 'quizAnswer', option });
         if (!r.ok) throw new Error('quizAnswer failed: ' + r.error);
       }
     }
@@ -229,6 +233,12 @@ async function main() {
   const p1Reveal = c1.events.find((e) => e.game && e.game.mode === 'quiz' && e.game.phase === 'reveal' && e.game.answered && e.game.answered.correct);
   check(!!p1Reveal && typeof p1Reveal.game.explain === 'string' && typeof p1Reveal.game.answer === 'number', 'reveal shows answer + explanation');
   check(c1.events.some((e) => e.game && e.game.mode === 'quiz' && e.game.question && e.game.question.level === 'B2'), 'p2 (B2) got B2-level questions');
+  const answerByRound = new Map();
+  for (const e of c1.events) {
+    if (e.game && e.game.mode === 'quiz' && typeof e.game.answer === 'number' && e.game.round) answerByRound.set(e.game.round, e.game.answer);
+  }
+  const answerPositions = [...answerByRound.entries()].filter(([round]) => round <= 8).map(([, a]) => a);
+  check(answerPositions.length === 8 && new Set(answerPositions).size > 1, 'quiz answer positions are shuffled: ' + answerPositions.join(','));
   await endGame(code, p1);
   await c1.wait((s) => s.game === null, 3000, 'quiz lobby');
 
@@ -317,6 +327,16 @@ async function main() {
   console.log('\n[reconnect]');
   const re = await post('/api/join', { code, pid: p2, name: 'Боря', level: 'B2', interests: ['gaming', 'movies', 'music'], avatar: '🎬' });
   check(re.json.ok && re.json.pid === p2, 'existing player rejoins with same pid');
+
+  // --- leave / back to home ---
+  console.log('\n[leave]');
+  const lv = await act(code, p1, { type: 'leave' });
+  check(lv.ok, 'host left the room');
+  const afterLeave = await c2.wait((s) => s.players.length === 1 && s.players[0].id === p2, 4000, 'p1 left');
+  check(afterLeave.players[0].isHost === true, 'host role moves to the remaining player');
+  check(afterLeave.chat.some((m) => m.kind === 'system' && m.text.includes('покидает')), 'partner sees a leave notice');
+  const rejoin = await post('/api/join', { code, name: 'Аня', level: 'A2', interests: ['gaming', 'movies', 'music'], avatar: '🎮' });
+  check(rejoin.json.ok && rejoin.json.pid !== p1, 'a new player can take the freed slot');
 
   console.log('\n' + (failures ? `FAILED: ${failures} check(s)` : 'ALL CHECKS PASSED'));
   process.exit(failures ? 1 : 0);

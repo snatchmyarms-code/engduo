@@ -180,6 +180,17 @@ function buildGameView(room, viewerId) {
 // Content picking
 // ---------------------------------------------------------------------------
 
+// Each round, shuffle the answer options and remap the correct index so the
+// right answer isn't always in the same place (content stores it first).
+function withShuffledOptions(q) {
+  const order = q.options.map((_, i) => i);
+  for (let i = order.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [order[i], order[j]] = [order[j], order[i]];
+  }
+  return { ...q, options: order.map((i) => q.options[i]), answer: order.indexOf(q.answer) };
+}
+
 function pickItem(list, topics, used) {
   const fresh = (x) => !used.has(x.id);
   const preferred = list.filter((x) => topics.includes(x.topic) && fresh(x));
@@ -337,7 +348,7 @@ function nextQuizQuestion(room, first) {
   const list = C.quizzes[C.bucket(p.level)];
   const q = pickItem(list, roomTopics(room), g.used);
   g.used.add(q.id);
-  g.q = { ...q, level: p.level };
+  g.q = { ...withShuffledOptions(q), level: p.level };
   g.answered = null;
   g.phase = 'question';
   g.deadline = now() + T.quiz;
@@ -597,12 +608,39 @@ function pronNext(room, pid) {
 // Actions
 // ---------------------------------------------------------------------------
 
+function leaveRoom(room, pid) {
+  const player = room.players[pid];
+  if (!player) return;
+  const hadGame = !!room.game;
+  delete room.players[pid];
+  room.order = room.order.filter((id) => id !== pid);
+  const set = room.clients[pid];
+  if (set) {
+    for (const res of set) {
+      try { res.end(); } catch (_) {}
+    }
+    delete room.clients[pid];
+  }
+  sys(room, hadGame ? `${player.name} покидает комнату — игра остановлена.` : `${player.name} покидает комнату.`);
+  if (room.hostId === pid) room.hostId = room.order[0] || null;
+  room.game = null;
+  if (!room.order.length) {
+    rooms.delete(room.code);
+    return;
+  }
+  room.lastActivity = now();
+  broadcast(room);
+}
+
 function handleAction(room, pid, body) {
   const player = room.players[pid];
   if (!player) return err('Сессия устарела — обнови страницу.');
   room.lastActivity = now();
 
   switch (body.type) {
+    case 'leave':
+      leaveRoom(room, pid);
+      return ok();
     case 'chat': {
       const text = String(body.text || '').replace(/\s+/g, ' ').trim().slice(0, 600);
       if (!text) return err('Пустое сообщение.');

@@ -52,7 +52,8 @@ const app = {
   recStream: null,
   recTimer: null,
   recordingStart: 0,
-  toastTimer: null
+  toastTimer: null,
+  leaving: false
 };
 
 /* ---------- tiny helpers ---------- */
@@ -231,6 +232,74 @@ function enterRoom(code, pid, profile) {
   connect();
   const chatInput = $('#chat-input');
   if (chatInput) chatInput.focus();
+}
+
+/* ============================================================
+   Back to the landing / leave the room
+   ============================================================ */
+
+async function leaveToHome() {
+  if (app.leaving || !app.code) return;
+  const g = app.state && app.state.game;
+  if (g && g.phase !== 'finished' && !window.confirm('Выйти на главную? Текущая игра будет остановлена.')) return;
+  app.leaving = true;
+  const code = app.code;
+  const pid = app.pid;
+  if (app.es) {
+    const es = app.es;
+    app.es = null;
+    try { es.close(); } catch (_) {}
+  }
+  try {
+    await post('/api/action', { room: code, pid, type: 'leave' });
+  } finally {
+    app.leaving = false;
+  }
+  if (code) removeIdentity(code);
+  resetToLanding();
+}
+
+function resetToLanding() {
+  if (app.es) {
+    const es = app.es;
+    app.es = null;
+    try { es.close(); } catch (_) {}
+  }
+  if (app.recognition) {
+    const rec = app.recognition;
+    app.recognition = null;
+    app.recognizing = false;
+    try { rec.abort(); } catch (_) {}
+  }
+  if (app.recorder) stopRecording();
+  if ('speechSynthesis' in window) {
+    try { window.speechSynthesis.cancel(); } catch (_) {}
+  }
+  app.code = '';
+  app.pid = '';
+  app.state = null;
+  app.stageKey = '';
+  app.chatInit = false;
+  app.chatLastId = null;
+  app.clicked = false;
+  app.pronStatus = '';
+  app.lastPronRound = '';
+  app.pronInterim = '';
+  app.pronFinal = '';
+  try { history.replaceState(null, '', '/'); } catch (_) {}
+  $('#screen-room').classList.add('hidden');
+  $('#screen-landing').classList.remove('hidden');
+  $('#chat-messages').innerHTML = '';
+  $('#stage-content').innerHTML = '';
+  $('#players-bar').innerHTML = '';
+  const codeInput = $('#code-input');
+  if (codeInput) codeInput.value = '';
+  setAuthMode('create');
+  paintForm();
+  hideAuthError();
+  window.scrollTo(0, 0);
+  const nameInput = $('#name-input');
+  if (nameInput) setTimeout(() => nameInput.focus(), 20);
 }
 
 /* ============================================================
@@ -1063,6 +1132,7 @@ async function toggleMic() {
     if (micBtn) { micBtn.classList.remove('recording'); micBtn.textContent = '🎤'; }
     const micState = $('#mic-state');
     if (micState) { micState.classList.add('hidden'); micState.textContent = ''; }
+    if (!app.code) return; // left the room while recording
     const type = (rec.mimeType || mime || 'audio/webm').split(';')[0];
     const blob = new Blob(chunks, { type });
     if (blob.size < 200) {
@@ -1284,6 +1354,7 @@ function bindEvents() {
     e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
   });
   $('#btn-copy-link').addEventListener('click', copyLink);
+  $('#btn-home').addEventListener('click', leaveToHome);
   $('#chat-form').addEventListener('submit', onChatSubmit);
   $('#btn-mic').addEventListener('click', toggleMic);
   $('#stage-content').addEventListener('click', onStageClick);
