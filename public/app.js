@@ -21,12 +21,15 @@ const TOPICS = [
 ];
 const TOPIC_TITLES = { gaming: 'Игры', movies: 'Фильмы и аниме', music: 'Музыка', general: 'Общие темы' };
 const TOPIC_ICONS = { gaming: '🎮', movies: '🎬', music: '🎵', general: '🌍' };
-const MODE_ICONS = { quiz: '⚡', word: '🕵️', story: '📖', pron: '🎤' };
+const MODE_ICONS = { quiz: '⚡', word: '🕵️', story: '📖', pron: '🎤', talk: '💬' };
+const ROUND_DEFAULTS = { quiz: 8, word: 4, story: 6, pron: 4, talk: 6 };
+const ROUND_OPTIONS = Array.from({ length: 20 }, (_, i) => i + 1);
 const MODE_CARDS = [
   { mode: 'quiz', icon: '⚡', title: 'Викторина', en: 'Quiz Duel', cls: 'violet', desc: 'По очереди отвечаем на вопросы про игры, фильмы и музыку. Вопросы подбираются под уровень каждого.' },
-  { mode: 'word', icon: '🕵️', title: 'Объясни и угадай', en: 'Word Duel', cls: 'cyan', desc: 'Один объясняет слово по-английски в чате или голосом, второй угадывает. Четыре раунда.' },
+  { mode: 'word', icon: '🕵️', title: 'Объясни и угадай', en: 'Word Duel', cls: 'cyan', desc: 'Один объясняет слово по-английски в чате или голосом, второй угадывает.' },
   { mode: 'story', icon: '📖', title: 'Цепочка историй', en: 'Story Chain', cls: 'amber', desc: 'Придумываем общую историю по одному предложению. В каждом ходе — обязательное слово.' },
-  { mode: 'pron', icon: '🎤', title: 'Произношение', en: 'Speak It', cls: 'pink', desc: 'Слушай фразу, повторяй в микрофон и получай оценку. Четыре раунда — по два на каждого.' }
+  { mode: 'talk', icon: '💬', title: 'Разговор', en: 'Talk Time', cls: 'sky', desc: 'Тема и вопрос под твой уровень: ответь текстом или обсуди вслух в Discord. Микрофон не нужен — ответы остаются в диалоге.' },
+  { mode: 'pron', icon: '🎤', title: 'Произношение', en: 'Speak It', cls: 'pink', desc: 'Слушай фразу, повторяй в микрофон и получай оценку.' }
 ];
 
 const app = {
@@ -465,7 +468,7 @@ function renderChat() {
 function stageKeyOf(s) {
   const g = s.game ? { ...s.game, serverTime: undefined } : null;
   const players = s.players.map((p) => [p.id, p.name, p.level, p.interests, p.avatar, p.isMe, p.isHost, g ? 'g' : p.online]);
-  return JSON.stringify({ g, players });
+  return JSON.stringify({ g, players, settings: s.settings || null });
 }
 
 function renderStage() {
@@ -502,6 +505,7 @@ function renderStage() {
   else if (g.mode === 'word') body = wordHtml(s, g);
   else if (g.mode === 'story') body = storyHtml(s, g);
   else if (g.mode === 'pron') body = pronHtml(s, g);
+  else if (g.mode === 'talk') body = talkHtml(s, g);
   host.innerHTML = gameHeadHtml(g) + body;
 
   if (g.mode === 'story') {
@@ -510,6 +514,14 @@ function renderStage() {
     if (g.active === app.pid) {
       const si = $('#story-input');
       if (si) setTimeout(() => si.focus(), 30);
+    }
+  }
+  if (g.mode === 'talk') {
+    const lines = host.querySelector('.talk-history');
+    if (lines) lines.scrollTop = lines.scrollHeight;
+    if (g.active === app.pid) {
+      const ti = $('#talk-input');
+      if (ti) setTimeout(() => ti.focus(), 30);
     }
   }
   if (g.mode === 'word' && g.phase === 'describe' && g.guesser === app.pid) {
@@ -528,7 +540,7 @@ function lobbyHtml(s) {
     return `<div class="card wait-card">
       <div class="big-emoji">${waiting ? '📡' : '🕹️'}</div>
       <h2>${waiting ? `Ждём ${esc(other?.name || 'друга')}…` : 'Комната готова — зови друга!'}</h2>
-      <p class="muted">${waiting ? 'Друг сейчас не в сети. Пусть откроет ссылку ещё раз — и игры станут доступны.' : 'Отправь другу ссылку или код комнаты. Как только он подключится, откроются четыре мини-игры.'}</p>
+      <p class="muted">${waiting ? 'Друг сейчас не в сети. Пусть откроет ссылку ещё раз — и игры станут доступны.' : 'Отправь другу ссылку или код комнаты. Как только он подключится, откроются пять мини-игр.'}</p>
       <div class="invite-row">
         <code class="invite-link">${esc(link)}</code>
         <button type="button" class="btn btn-primary" data-action="copy-link">📋 Скопировать ссылку</button>
@@ -538,14 +550,25 @@ function lobbyHtml(s) {
     </div>`;
   }
   return `${profileMiniHtml(me)}
-    <div class="section-title">Выбери игру <span class="muted-small">вдвоём · вопросы под уровень каждого</span></div>
-    <div class="modes-grid">${MODE_CARDS.map((m) => `<div class="mode-card ${m.cls}">
-      <div class="mode-ico">${m.icon}</div>
-      <div class="mode-title">${m.title}</div>
-      <div class="mode-en">${m.en}</div>
-      <p class="mode-desc">${m.desc}</p>
-      <button type="button" class="btn btn-primary mode-btn" data-action="start" data-mode="${m.mode}">Играть ➤</button>
-    </div>`).join('')}</div>`;
+    <div class="section-title">Выбери игру <span class="muted-small">вдвоём · вопросы под уровень каждого · число раундов можно менять</span></div>
+    <div class="modes-grid">${MODE_CARDS.map((m) => {
+      const current = s.settings && Number.isInteger(s.settings[m.mode]) ? s.settings[m.mode] : ROUND_DEFAULTS[m.mode];
+      return `<div class="mode-card ${m.cls}">
+        <div class="mode-ico">${m.icon}</div>
+        <div class="mode-title">${m.title}</div>
+        <div class="mode-en">${m.en}</div>
+        <p class="mode-desc">${m.desc}</p>
+        <div class="mode-foot">
+          <button type="button" class="btn btn-primary mode-btn" data-action="start" data-mode="${m.mode}">Играть ➤</button>
+          <label class="rounds-setup" title="Сколько раундов играть — настройку видят оба игрока">
+            <span>Раундов</span>
+            <select class="input select-sm" data-rounds-mode="${m.mode}" aria-label="Количество раундов в игре «${m.title}»">
+              ${ROUND_OPTIONS.map((n) => `<option value="${n}" ${n === current ? 'selected' : ''}>${n}</option>`).join('')}
+            </select>
+          </label>
+        </div>
+      </div>`;
+    }).join('')}</div>`;
 }
 
 function profileMiniHtml(me) {
@@ -573,6 +596,7 @@ function timerTotal(g) {
   if (g.mode === 'quiz') return g.phase === 'reveal' ? 3500 : 20000;
   if (g.mode === 'word') return g.phase === 'reveal' ? 3000 : 75000;
   if (g.mode === 'story') return 90000;
+  if (g.mode === 'talk') return 90000;
   if (g.mode === 'pron') return g.phase === 'result' ? (g.lastResult && g.lastResult.timedOut ? 8000 : 20000) : 60000;
   return 1000;
 }
@@ -848,6 +872,85 @@ function pronHtml(s, g) {
   </div>`;
 }
 
+/* ---------- talk time ---------- */
+
+function wordsRu(n) {
+  const m10 = n % 10;
+  const m100 = n % 100;
+  if (m10 === 1 && m100 !== 11) return 'слово';
+  if (m10 >= 2 && m10 <= 4 && !(m100 >= 12 && m100 <= 14)) return 'слова';
+  return 'слов';
+}
+
+function talkAnswersHtml(s, answers) {
+  return answers.map((a, i) => {
+    if (a.skipped) {
+      return `<div class="talk-answer">
+        ${a.prompt ? `<div class="talk-q"><span class="talk-q-num">${i + 1}</span>${esc(a.prompt)}</div>` : ''}
+        <div class="story-line skipped"><span>… ход пропущен (${esc(a.name)})</span></div>
+      </div>`;
+    }
+    return `<div class="talk-answer">
+      ${a.prompt ? `<div class="talk-q"><span class="talk-q-num">${i + 1}</span>${esc(a.prompt)}</div>` : ''}
+      <div class="story-line">
+        <span class="story-author" style="--pcolor:${playerColor(s, a.pid)}">${esc(a.name)}</span>
+        <span class="story-text">${esc(a.text)}</span>
+        ${a.points ? `<span class="talk-pts">+${a.points}</span>` : ''}
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function talkHtml(s, g) {
+  const me = meOf(s);
+  const active = s.players.find((p) => p.id === g.active);
+  const isActive = g.active === me.id;
+  const prompt = g.prompt || {};
+  const kindLabel = prompt.kind === 'sentence' ? '✍️ Составь предложение' : '❓ Ответь на вопрос';
+  const history = g.answers && g.answers.length
+    ? talkAnswersHtml(s, g.answers)
+    : `<div class="story-empty muted">Здесь появится ваш диалог. Начни разговор первым — партнёр увидит твой ответ.</div>`;
+  const hints = (prompt.hints || []).length
+    ? `<div class="hint-words"><span class="muted-small">Полезные слова:</span>${prompt.hints.map((h) => `<span class="hint-chip">${esc(h)}</span>`).join('')}</div>`
+    : '';
+  const minWords = g.minWords || 3;
+  const bonusWords = g.bonusWords || 0;
+  const rule = `Минимум ${minWords} ${wordsRu(minWords)}` + (bonusWords ? ` · ${bonusWords}+ ${wordsRu(bonusWords)} — бонус +2` : '');
+
+  let writerArea;
+  if (isActive) {
+    writerArea = `<form id="talk-form" class="story-form" autocomplete="off">
+      <textarea id="talk-input" class="input textarea" rows="3" maxlength="600" placeholder="Напиши ответ на английском…"></textarea>
+      <div class="story-form-row">
+        <span class="hint-word">${rule}</span>
+        <button type="submit" class="btn btn-primary">Ответить ➤</button>
+      </div>
+      <div class="muted-small talk-tip">💬 Можно проговорить ответ вслух в Discord, а сюда написать текстом — микрофон не нужен.</div>
+      <div id="talk-error" class="form-error hidden"></div>
+    </form>`;
+  } else {
+    writerArea = `<div class="turn-banner">✍️ Сейчас отвечает <b>${esc(active?.name || 'друг')}</b>… Ответ появится в диалоге, как только он(а) его отправит.</div>`;
+  }
+
+  return `<div class="game-card card talk-card">
+    <div class="story-prompt talk-prompt">
+      <div class="q-meta">
+        <span class="topic-chip">${TOPIC_ICONS[prompt.topic] || '🌍'} ${TOPIC_TITLES[prompt.topic] || prompt.topic || ''}</span>
+        <span class="level-chip">уровень ${esc(prompt.level || '')}</span>
+        <span class="kind-chip">${kindLabel}</span>
+      </div>
+      <p class="prompt-text">${esc(prompt.text || '')}</p>
+      ${prompt.ru ? `<p class="prompt-ru">${esc(prompt.ru)}</p>` : ''}
+      <div class="prompt-actions">
+        <button type="button" class="btn btn-small btn-secondary" data-action="listen" data-text="${esc(prompt.text || '')}">🔊 Послушать</button>
+      </div>
+    </div>
+    ${hints}
+    <div class="story-lines talk-history">${history}</div>
+    ${writerArea}
+  </div>`;
+}
+
 /* ---------- finish ---------- */
 
 function finishHtml(s) {
@@ -865,10 +968,13 @@ function finishHtml(s) {
   if (g.mode === 'story' && g.lines && g.lines.length) {
     extra = `<div class="final-story">${storyLinesHtml(s, g.lines, false)}</div>`;
   }
+  if (g.mode === 'talk' && g.answers && g.answers.length) {
+    extra = `<div class="final-story talk-final">${talkAnswersHtml(s, g.answers)}</div>`;
+  }
   return `<div class="game-card card finish-card">
     <div class="finish-emoji">${winner ? '🏆' : '🤝'}</div>
     <h2>${heading}</h2>
-    <p class="muted">«${esc(g.title)}» окончена</p>
+    <p class="muted">Игра «${esc(g.title)}» завершена</p>
     <div class="finish-rows">${rows}</div>
     ${extra}
     <div class="btn-row center">
@@ -1075,12 +1181,47 @@ async function onStageSubmit(e) {
       showInlineError('story-error', res.error || 'Не получилось добавить предложение.');
       input.focus();
     }
+    return;
+  }
+
+  if (e.target.id === 'talk-form') {
+    e.preventDefault();
+    const input = $('#talk-input');
+    const text = input.value.trim();
+    const errEl = $('#talk-error');
+    errEl.classList.add('hidden');
+    if (!text) {
+      showInlineError('talk-error', 'Напиши ответ на английском.');
+      input.focus();
+      return;
+    }
+    const btn = e.target.querySelector('button[type="submit"]');
+    if (btn) btn.disabled = true;
+    const res = await sendAction({ type: 'talkSubmit', text });
+    if (!res.ok) {
+      if (btn) btn.disabled = false;
+      showInlineError('talk-error', res.error || 'Не получилось отправить ответ.');
+      input.focus();
+    }
   }
 }
 
-function onStageChange(e) {
-  if (e.target && e.target.id === 'profile-level') {
-    updateProfile({ level: e.target.value });
+async function onStageChange(e) {
+  const target = e.target;
+  if (!target) return;
+  if (target.id === 'profile-level') {
+    updateProfile({ level: target.value });
+    return;
+  }
+  if (target.matches && target.matches('select[data-rounds-mode]')) {
+    const mode = target.dataset.roundsMode;
+    const rounds = Number(target.value);
+    const res = await sendAction({ type: 'setRounds', mode, rounds });
+    if (!res.ok) {
+      toast(res.error || 'Не удалось изменить количество раундов.');
+      app.stageKey = '';
+      renderStage();
+    }
   }
 }
 

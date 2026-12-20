@@ -216,6 +216,32 @@ async function main() {
   const vbytes = new Uint8Array(await vres.arrayBuffer());
   check(vres.status === 200 && vbytes.length === 9, 'voice note audio served (' + vbytes.length + ' bytes)');
 
+  // --- flexible rounds setting ---
+  console.log('\n[rounds setting]');
+  let sr = await act(code, p1, { type: 'setRounds', mode: 'talk', rounds: 2 });
+  check(sr.ok, 'talk rounds can be set to 2');
+  const settingsState = await c2.wait((s) => s.settings && s.settings.talk === 2, 4000, 'settings broadcast');
+  check(
+    settingsState.settings.quiz === 8 && settingsState.settings.word === 4 && settingsState.settings.story === 6 && settingsState.settings.pron === 4,
+    'other modes keep their defaults: ' + JSON.stringify(settingsState.settings)
+  );
+  sr = await act(code, p1, { type: 'setRounds', mode: 'talk', rounds: 0 });
+  check(!sr.ok, '0 rounds rejected');
+  sr = await act(code, p1, { type: 'setRounds', mode: 'talk', rounds: 21 });
+  check(!sr.ok, '21 rounds rejected');
+  sr = await act(code, p1, { type: 'setRounds', mode: 'talk', rounds: 2.5 });
+  check(!sr.ok, 'fractional rounds rejected');
+  sr = await act(code, p1, { type: 'setRounds', mode: 'unknown', rounds: 2 });
+  check(!sr.ok, 'unknown game rejected');
+  sr = await act(code, p2, { type: 'setRounds', mode: 'talk', rounds: 2 });
+  check(sr.ok, 'either player can change rounds');
+  sr = await act(code, p1, { type: 'startGame', mode: 'quiz' });
+  check(sr.ok, 'game starts for the rounds-lock test');
+  sr = await act(code, p2, { type: 'setRounds', mode: 'quiz', rounds: 5 });
+  check(!sr.ok, 'rounds cannot be changed while a game is running');
+  await endGame(code, p1);
+  await c1.wait((s) => s.game === null, 3000, 'rounds-lock lobby');
+
   // --- quiz ---
   console.log('\n[quiz]');
   let r = await act(code, p1, { type: 'startGame', mode: 'quiz' });
@@ -326,6 +352,50 @@ async function main() {
   check(finP1.game.results.some((x) => x.target && x.target !== undefined) && c1.events.some((e) => e.game && e.game.mode === 'pron' && e.game.phrase && e.game.phrase.level === 'B2'), 'p2 got B2-level phrases');
   await endGame(code, p2);
   await c1.wait((s) => s.game === null, 3000, 'pron lobby');
+
+  // --- talk time ---
+  console.log('\n[talk]');
+  r = await act(code, p1, { type: 'startGame', mode: 'talk' });
+  check(r.ok, 'talk game started');
+  const tk1 = await c1.wait((s) => s.game && s.game.mode === 'talk' && s.game.phase === 'answering', 4000, 'talk round 1');
+  await c2.wait((s) => s.game && s.game.mode === 'talk' && s.game.phase === 'answering', 4000, 'talk round 1 for p2');
+  check(tk1.game.total === 2, 'talk uses the configured 2 rounds');
+  check(tk1.game.active === p1, 'talk round 1 belongs to p1');
+  check(tk1.game.prompt && tk1.game.prompt.text && tk1.game.prompt.kind, 'talk prompt is shown');
+  check(tk1.game.prompt.level === 'A2' && tk1.game.minWords === 3, 'p1 gets an A2 prompt with the A2 word limit');
+  check(tk1.game.answers.length === 0, 'talk starts with an empty dialog');
+  r = await act(code, p2, { type: 'talkSubmit', text: 'I like to play games because they are fun.' });
+  check(!r.ok, 'p2 cannot answer on p1 turn');
+  r = await act(code, p1, { type: 'talkSubmit', text: 'I like' });
+  check(!r.ok, 'too short answer rejected (A2 needs 3 words)');
+  r = await act(code, p1, { type: 'talkSubmit', text: 'I love playing Minecraft with my friend.' });
+  check(r.ok, 'p1 answer accepted');
+  const tk2 = await c2.wait((s) => s.game && s.game.mode === 'talk' && s.game.round === 2 && s.game.phase === 'answering', 4000, 'talk round 2');
+  check(tk2.game.active === p2, 'talk round 2 belongs to p2');
+  check(tk2.game.prompt.level === 'B2' && tk2.game.minWords === 5, 'p2 gets a B2 prompt with the B2 word limit');
+  check(tk2.game.answers.length === 1 && tk2.game.answers[0].pid === p1 && tk2.game.answers[0].text.includes('Minecraft'), 'p1 answer is kept in the dialog');
+  check(tk2.game.answers[0].points === 10, 'p1 got 10 points for the answer: ' + tk2.game.answers[0].points);
+  r = await act(code, p2, { type: 'talkSubmit', text: 'I think gaming is useful, but it should not replace real life.' });
+  check(r.ok, 'p2 answer accepted');
+  const finT = await c1.wait((s) => s.game && s.game.mode === 'talk' && s.game.phase === 'finished', 4000, 'talk finished');
+  check(finT.game.answers.length === 2, 'talk finished after 2 rounds with 2 answers');
+  check(finT.game.scores[p1] === 10 && finT.game.scores[p2] === 10, 'talk scores 10/10: ' + JSON.stringify(finT.game.scores));
+  check(finT.game.answers.every((a) => a.prompt && a.prompt.length > 0), 'answers remember their questions');
+  await endGame(code, p1);
+  await c1.wait((s) => s.game === null, 3000, 'talk lobby');
+
+  // --- custom rounds wired into every mode ---
+  console.log('\n[custom rounds]');
+  for (const mode of ['quiz', 'word', 'story', 'pron', 'talk']) {
+    const set = await act(code, p1, { type: 'setRounds', mode, rounds: 2 });
+    check(set.ok, `${mode}: rounds set to 2`);
+    const start = await act(code, p2, { type: 'startGame', mode });
+    check(start.ok, `${mode}: started with 2 rounds`);
+    const st = await c1.wait((s) => s.game && s.game.mode === mode && s.game.total === 2, 4000, `${mode} total=2`);
+    check(st.game.round === 1 && st.game.total === 2, `${mode}: game head shows round 1 / 2`);
+    await endGame(code, p1);
+    await c1.wait((s) => s.game === null, 3000, `${mode}: back to lobby`);
+  }
 
   // --- profile update ---
   console.log('\n[profile]');

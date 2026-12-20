@@ -12,16 +12,21 @@ const PUBLIC_DIR = path.join(__dirname, 'public');
 const LEVELS = ['A1', 'A2', 'B1', 'B2'];
 const TOPICS = ['gaming', 'movies', 'music', 'general'];
 const AVATARS = ['🎮', '🎬', '🎵', '🦊', '🐼', '🚀', '👾', '🐸', '🎧', '⚡', '🌟', '🍕'];
-const MODE_TITLES = { quiz: 'Викторина', word: 'Объясни и угадай', story: 'Цепочка историй', pron: 'Произношение' };
+const MODE_TITLES = { quiz: 'Викторина', word: 'Объясни и угадай', story: 'Цепочка историй', pron: 'Произношение', talk: 'Разговор' };
+// Rounds each game plays unless the room changes them in the lobby (1..20).
+const ROUND_DEFAULTS = { quiz: 8, word: 4, story: 6, pron: 4, talk: 6 };
+const ROUND_MIN = 1;
+const ROUND_MAX = 20;
 const T = process.env.ENGDUO_FAST
-  ? { quiz: 3000, quizReveal: 1000, word: 4000, wordReveal: 1000, story: 4000, pron: 4000, pronResult: 1500, pronTimeout: 800 }
-  : { quiz: 20000, quizReveal: 3500, word: 75000, wordReveal: 3000, story: 90000, pron: 60000, pronResult: 20000, pronTimeout: 8000 };
+  ? { quiz: 3000, quizReveal: 1000, word: 4000, wordReveal: 1000, story: 4000, pron: 4000, pronResult: 1500, pronTimeout: 800, talk: 4000 }
+  : { quiz: 20000, quizReveal: 3500, word: 75000, wordReveal: 3000, story: 90000, pron: 60000, pronResult: 20000, pronTimeout: 8000, talk: 90000 };
 
 // Assign stable ids to content items.
 for (const b of ['A2', 'B2']) {
   C.quizzes[b] = C.quizzes[b].map((q, i) => ({ ...q, id: `q-${b}-${i}` }));
   C.words[b] = C.words[b].map((w, i) => ({ ...w, id: `w-${b}-${i}` }));
   C.phrases[b] = C.phrases[b].map((p, i) => ({ ...p, id: `p-${b}-${i}` }));
+  C.talks[b] = C.talks[b].map((t, i) => ({ ...t, id: `t-${b}-${i}` }));
 }
 C.stories = C.stories.map((s, i) => ({ ...s, id: `s-${i}` }));
 
@@ -59,6 +64,7 @@ function createRoom() {
     clients: {}, // pid -> Set<res>
     chat: [],
     voices: new Map(), // msgId -> { mime, data(base64) }
+    settings: { ...ROUND_DEFAULTS }, // mode -> number of rounds (shared by both players)
     game: null,
     msgSeq: 0
   };
@@ -131,6 +137,7 @@ function buildState(room, viewerId) {
         isMe: p.id === viewerId
       })),
     chat: room.chat,
+    settings: { ...room.settings },
     game: room.game ? buildGameView(room, viewerId) : null
   };
 }
@@ -172,6 +179,11 @@ function buildGameView(room, viewerId) {
     base.phrase = g.phrase;
     base.results = g.results;
     base.lastResult = g.results.length ? g.results[g.results.length - 1] : null;
+  } else if (g.mode === 'talk') {
+    base.prompt = g.prompt;
+    base.answers = g.answers;
+    base.minWords = g.minWords;
+    base.bonusWords = g.bonusWords;
   }
   return base;
 }
@@ -288,12 +300,14 @@ function startGame(room, pid, mode) {
   const problem = canStart(room);
   if (problem) return err(problem);
   for (const p of Object.values(room.players)) p.streak = 0;
+  const rounds = room.settings[mode];
   room.game = null;
-  sys(room, `${room.players[pid].name} запускает игру «${MODE_TITLES[mode]}»`);
-  if (mode === 'quiz') startQuiz(room);
-  else if (mode === 'word') startWord(room);
-  else if (mode === 'story') startStory(room);
-  else if (mode === 'pron') startPron(room);
+  sys(room, `${room.players[pid].name} запускает игру «${MODE_TITLES[mode]}» (раундов: ${rounds})`);
+  if (mode === 'quiz') startQuiz(room, rounds);
+  else if (mode === 'word') startWord(room, rounds);
+  else if (mode === 'story') startStory(room, rounds);
+  else if (mode === 'pron') startPron(room, rounds);
+  else if (mode === 'talk') startTalk(room, rounds);
   return ok();
 }
 
@@ -311,19 +325,19 @@ function finishGame(room) {
   sys(
     room,
     g.winner === 'draw'
-      ? `«${MODE_TITLES[g.mode]}» завершена — ничья! (${scoreLine})`
-      : `«${MODE_TITLES[g.mode]}» завершена — побеждает ${room.players[g.winner].name}! (${scoreLine})`
+      ? `Игра «${MODE_TITLES[g.mode]}» завершена — ничья! (${scoreLine})`
+      : `Игра «${MODE_TITLES[g.mode]}» завершена — побеждает ${room.players[g.winner].name}! (${scoreLine})`
   );
   broadcast(room);
 }
 
 // ----- Quiz -----------------------------------------------------------------
 
-function startQuiz(room) {
+function startQuiz(room, rounds) {
   const order = currentOrder(room);
   room.game = {
     mode: 'quiz',
-    rounds: 8,
+    rounds,
     index: 0,
     order,
     active: order[0],
@@ -395,11 +409,11 @@ function timeoutQuiz(room) {
 
 // ----- Word duel -------------------------------------------------------------
 
-function startWord(room) {
+function startWord(room, rounds) {
   const order = currentOrder(room);
   room.game = {
     mode: 'word',
-    rounds: 4,
+    rounds,
     index: 0,
     order,
     active: order[0],
@@ -478,13 +492,13 @@ function timeoutWord(room) {
 
 // ----- Story chain -----------------------------------------------------------
 
-function startStory(room) {
+function startStory(room, rounds) {
   const order = currentOrder(room);
   const used = new Set();
   const prompt = pickItem(C.stories, roomTopics(room), new Set());
   room.game = {
     mode: 'story',
-    rounds: 6,
+    rounds,
     index: 0,
     order,
     active: order[0],
@@ -537,11 +551,11 @@ function timeoutStory(room) {
 
 // ----- Pronunciation ---------------------------------------------------------
 
-function startPron(room) {
+function startPron(room, rounds) {
   const order = currentOrder(room);
   room.game = {
     mode: 'pron',
-    rounds: 4,
+    rounds,
     index: 0,
     order,
     active: order[0],
@@ -602,6 +616,111 @@ function pronNext(room, pid) {
   if (pid !== g.active) return err('Дальше переходит тот, кто говорит.');
   nextPhrase(room, false);
   return ok();
+}
+
+// ----- Talk Time -------------------------------------------------------------
+// A text-first conversation game: each turn the active player gets a topic and
+// a question / sentence task tuned to their level. No microphone required.
+
+function wordsRu(n) {
+  const m10 = n % 10;
+  const m100 = n % 100;
+  if (m10 === 1 && m100 !== 11) return 'слово';
+  if (m10 >= 2 && m10 <= 4 && !(m100 >= 12 && m100 <= 14)) return 'слова';
+  return 'слов';
+}
+
+function talkRulesFor(level) {
+  return C.bucket(level) === 'B2'
+    ? { minWords: 5, bonusWords: 14 }
+    : { minWords: 3, bonusWords: 8 };
+}
+
+function startTalk(room, rounds) {
+  const order = currentOrder(room);
+  room.game = {
+    mode: 'talk',
+    rounds,
+    index: 0,
+    order,
+    active: order[0],
+    phase: 'answering',
+    scores: zero(order),
+    used: new Set(),
+    answers: [],
+    prompt: null,
+    minWords: 3,
+    bonusWords: 8,
+    deadline: 0,
+    winner: null
+  };
+  nextTalkPrompt(room, true);
+}
+
+function nextTalkPrompt(room, first) {
+  const g = room.game;
+  if (!first) g.index++;
+  if (g.index >= g.rounds) return finishGame(room);
+  g.active = g.order[g.index % g.order.length];
+  const p = room.players[g.active];
+  const list = C.talks[C.bucket(p.level)] || C.talks.A2;
+  const item = pickItem(list, roomTopics(room), g.used);
+  g.used.add(item.id);
+  g.prompt = { ...item, level: p.level };
+  const rules = talkRulesFor(p.level);
+  g.minWords = rules.minWords;
+  g.bonusWords = rules.bonusWords;
+  g.phase = 'answering';
+  g.deadline = now() + T.talk;
+  broadcast(room);
+}
+
+function advanceTalk(room, entry) {
+  const g = room.game;
+  if (entry) g.answers.push(entry);
+  nextTalkPrompt(room, false);
+}
+
+function talkSubmit(room, pid, text) {
+  const g = room.game;
+  if (!g || g.mode !== 'talk') return err('Сейчас не идёт игра «Разговор».');
+  if (g.phase !== 'answering') return err('Сейчас нельзя ответить.');
+  if (pid !== g.active) return err('Сейчас отвечает другой игрок — подожди своей очереди.');
+  if (now() > g.deadline) return err('Время вышло.');
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return err('Напиши свой ответ на английском.');
+  if (clean.length > 600) return err('Слишком длинный ответ (максимум 600 символов).');
+  const words = clean.split(' ').filter(Boolean);
+  if (words.length < g.minWords) {
+    return err(`Слишком коротко — нужно хотя бы ${g.minWords} ${wordsRu(g.minWords)}.`);
+  }
+  const points = 10 + (words.length >= g.bonusWords ? 2 : 0);
+  award(room, pid, points);
+  advanceTalk(room, {
+    pid,
+    name: room.players[pid].name,
+    prompt: g.prompt.text,
+    promptRu: g.prompt.ru,
+    text: clean,
+    words: words.length,
+    points,
+    ts: now()
+  });
+  return ok();
+}
+
+function timeoutTalk(room) {
+  const g = room.game;
+  advanceTalk(room, {
+    pid: g.active,
+    name: room.players[g.active].name,
+    prompt: g.prompt.text,
+    promptRu: g.prompt.ru,
+    text: '',
+    skipped: true,
+    points: 0,
+    ts: now()
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -676,6 +795,20 @@ function handleAction(room, pid, body) {
     }
     case 'startGame':
       return startGame(room, pid, body.mode);
+    case 'setRounds': {
+      const mode = String(body.mode || '');
+      if (!Object.prototype.hasOwnProperty.call(MODE_TITLES, mode)) return err('Неизвестная игра.');
+      if (room.game && room.game.phase !== 'finished') {
+        return err('Количество раундов можно менять в лобби или после окончания игры.');
+      }
+      const rounds = Number(body.rounds);
+      if (!Number.isInteger(rounds) || rounds < ROUND_MIN || rounds > ROUND_MAX) {
+        return err(`Количество раундов — целое число от ${ROUND_MIN} до ${ROUND_MAX}.`);
+      }
+      room.settings[mode] = rounds;
+      broadcast(room);
+      return ok({ mode, rounds });
+    }
     case 'quizAnswer':
       return quizAnswer(room, pid, body.option);
     case 'wordGuess':
@@ -684,6 +817,8 @@ function handleAction(room, pid, body) {
       return skipWord(room, pid);
     case 'storySubmit':
       return storySubmit(room, pid, body.text);
+    case 'talkSubmit':
+      return talkSubmit(room, pid, body.text);
     case 'pronSubmit':
       return pronSubmit(room, pid, body.transcript);
     case 'pronNext':
@@ -983,6 +1118,7 @@ setInterval(() => {
         else if (g.mode === 'word' && g.phase === 'describe') timeoutWord(room);
         else if (g.mode === 'story' && g.phase === 'writing') timeoutStory(room);
         else if (g.mode === 'pron' && g.phase === 'speaking') timeoutPron(room);
+        else if (g.mode === 'talk' && g.phase === 'answering') timeoutTalk(room);
       }
     } catch (e) {
       console.error('[engduo] ticker error:', e);

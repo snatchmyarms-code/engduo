@@ -304,11 +304,16 @@ h1, h2, h3, p { margin: 0; }
 .mode-card.cyan { --accent: #67e8f9; --glow: rgba(34, 211, 238, 0.3); }
 .mode-card.amber { --accent: #fcd34d; --glow: rgba(251, 191, 36, 0.27); }
 .mode-card.pink { --accent: #f9a8d4; --glow: rgba(244, 114, 182, 0.3); }
+.mode-card.sky { --accent: #7dd3fc; --glow: rgba(125, 211, 252, 0.28); }
 .mode-ico { font-size: 2rem; line-height: 1; margin-bottom: 6px; }
 .mode-title { font-size: 1.22rem; font-weight: 800; letter-spacing: -0.01em; }
 .mode-en { font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.12em; color: var(--accent, var(--violet2)); font-weight: 700; }
 .mode-desc { font-size: 0.9rem; color: #b8c0e2; line-height: 1.5; margin: 4px 0 12px; flex: 1; }
+.mode-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: auto; }
 .mode-btn { align-self: flex-start; }
+.mode-foot .mode-btn { align-self: center; }
+.rounds-setup { display: inline-flex; align-items: center; gap: 6px; font-size: 0.78rem; color: var(--muted); white-space: nowrap; }
+.rounds-setup .select-sm { padding: 5px 24px 5px 9px; font-size: 0.8rem; }
 
 /* ---------- game common ---------- */
 .game-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; justify-content: space-between; }
@@ -322,6 +327,7 @@ h1, h2, h3, p { margin: 0; }
 .mode-chip.word { border-color: rgba(34, 211, 238, 0.45); background: rgba(34, 211, 238, 0.13); color: #c7f7ff; }
 .mode-chip.story { border-color: rgba(251, 191, 36, 0.45); background: rgba(251, 191, 36, 0.12); color: #ffedb8; }
 .mode-chip.pron { border-color: rgba(244, 114, 182, 0.45); background: rgba(244, 114, 182, 0.14); color: #ffd5e8; }
+.mode-chip.talk { border-color: rgba(125, 211, 252, 0.45); background: rgba(125, 211, 252, 0.13); color: #d6f3ff; }
 .round-label { font-size: 0.86rem; color: var(--muted); }
 .dots { display: flex; gap: 5px; }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: rgba(255, 255, 255, 0.14); }
@@ -412,6 +418,27 @@ h1, h2, h3, p { margin: 0; }
 .story-form-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .hint-word { font-size: 0.86rem; color: #ffe6a3; }
 .hint-word b { color: #fff3cf; background: rgba(251, 191, 36, 0.16); padding: 1px 7px; border-radius: 6px; }
+
+/* ---------- talk time ---------- */
+.talk-prompt { background: rgba(125, 211, 252, 0.06); border-color: rgba(125, 211, 252, 0.2); }
+.kind-chip {
+  display: inline-flex; align-items: center; font-size: 0.72rem; font-weight: 700;
+  padding: 3px 8px; border-radius: 999px; background: rgba(125, 211, 252, 0.1);
+  border: 1px solid rgba(125, 211, 252, 0.3); color: #cdefff;
+}
+.prompt-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 2px; }
+.hint-words { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.hint-chip {
+  font-size: 0.78rem; padding: 3px 9px; border-radius: 999px;
+  background: rgba(52, 211, 153, 0.1); border: 1px solid rgba(52, 211, 153, 0.3); color: #c9fbe6;
+}
+.talk-history { max-height: 320px; }
+.talk-answer { display: flex; flex-direction: column; gap: 4px; }
+.talk-q { font-size: 0.78rem; color: var(--muted); display: flex; gap: 6px; align-items: baseline; line-height: 1.35; }
+.talk-q-num { font-size: 0.7rem; color: var(--muted); min-width: 16px; font-variant-numeric: tabular-nums; }
+.talk-pts { margin-left: auto; font-size: 0.74rem; font-weight: 700; color: #c9fbe6; flex: 0 0 auto; }
+.talk-tip { line-height: 1.45; }
+.talk-final { max-width: 680px; max-height: 340px; }
 
 /* ---------- pronunciation ---------- */
 .phrase-box {

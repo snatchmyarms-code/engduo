@@ -91,6 +91,12 @@ async function main() {
       await act('storySubmit', { text: `Meanwhile, we find the ${g.requiredWord} and laugh together.` });
       return;
     }
+    if (g.mode === 'talk' && g.phase === 'answering' && g.active === pid && !acted.has(key('talk'))) {
+      acted.add(key('talk'));
+      await sleep(900);
+      await act('talkSubmit', { text: 'I think this topic is really interesting because we can share our ideas together.' });
+      return;
+    }
     if (g.mode === 'pron' && g.phase === 'speaking' && g.active === pid && !acted.has(key('pron'))) {
       acted.add(key('pron'));
       await sleep(900);

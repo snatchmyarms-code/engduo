@@ -187,6 +187,74 @@ const phrases = {
   ]
 };
 
+// "Talk Time" prompts: a topic + question or sentence task. `hints` are optional
+// useful words shown to the player; answers are typed (no microphone needed).
+const talks = {
+  A2: [
+    // gaming
+    { topic: 'gaming', kind: 'question', text: 'What is your favourite video game? Why do you like it?', ru: 'Какая у тебя любимая видеоигра? Почему она тебе нравится?', hints: ['favourite', 'because', 'fun', 'play'] },
+    { topic: 'gaming', kind: 'question', text: 'Do you prefer playing alone or with friends? Why?', ru: 'Ты предпочитаешь играть один или с друзьями? Почему?', hints: ['prefer', 'alone', 'with friends', 'because'] },
+    { topic: 'gaming', kind: 'sentence', text: 'Write one sentence about the last game you played.', ru: 'Напиши одно предложение об игре, в которую ты играл последний раз.', hints: ['last week', 'I played', 'it was', 'level'] },
+    { topic: 'gaming', kind: 'question', text: 'What game do you play when you are bored?', ru: 'Во что ты играешь, когда тебе скучно?', hints: ['usually', 'bored', 'relax', 'game'] },
+    { topic: 'gaming', kind: 'question', text: 'Who is your favourite game character? Describe him or her in one or two sentences.', ru: 'Кто твой любимый игровой персонаж? Опиши его или её одним–двумя предложениями.', hints: ['brave', 'funny', 'strong', 'he', 'she'] },
+    { topic: 'gaming', kind: 'question', text: 'If you could live in a video game world, which one would you choose?', ru: 'Если бы ты мог жить в мире видеоигры, какой бы ты выбрал?', hints: ['I would choose', 'world', 'because', 'live'] },
+    // movies
+    { topic: 'movies', kind: 'question', text: 'What is your favourite film or cartoon? Why do you like it?', ru: 'Какой у тебя любимый фильм или мультфильм? Почему он тебе нравится?', hints: ['favourite', 'because', 'funny', 'story'] },
+    { topic: 'movies', kind: 'question', text: 'Who do you usually watch films with?', ru: 'С кем ты обычно смотришь фильмы?', hints: ['usually', 'watch', 'with my', 'friend'] },
+    { topic: 'movies', kind: 'sentence', text: 'Write one sentence about the main character of a film you like.', ru: 'Напиши одно предложение о главном герое фильма, который тебе нравится.', hints: ['main character', 'brave', 'kind', 'he', 'she'] },
+    { topic: 'movies', kind: 'question', text: "What kind of films do you not like? Why?", ru: 'Какие фильмы тебе не нравятся? Почему?', hints: ["I don't like", 'because', 'scary', 'boring'] },
+    { topic: 'movies', kind: 'question', text: 'What was the last film you watched? Tell me about it.', ru: 'Какой фильм ты смотрел последним? Расскажи о нём.', hints: ['last time', 'I watched', 'it was', 'about'] },
+    { topic: 'movies', kind: 'question', text: 'If you could meet any film character, who would it be?', ru: 'Если бы ты мог встретиться с любым героем фильма, кто бы это был?', hints: ['I would like', 'meet', 'because', 'character'] },
+    // music
+    { topic: 'music', kind: 'question', text: 'What kind of music do you listen to?', ru: 'Какую музыку ты слушаешь?', hints: ['listen to', 'pop', 'rock', 'rap'] },
+    { topic: 'music', kind: 'question', text: 'Who is your favourite singer or band? Why?', ru: 'Кто твой любимый певец или группа? Почему?', hints: ['favourite', 'singer', 'band', 'because'] },
+    { topic: 'music', kind: 'question', text: 'When do you usually listen to music?', ru: 'Когда ты обычно слушаешь музыку?', hints: ['usually', 'in the morning', 'on the bus', 'when'] },
+    { topic: 'music', kind: 'question', text: 'What is the last song you listened to?', ru: 'Какую песню ты слушал последней?', hints: ['last song', 'I listened', 'yesterday', 'on the radio'] },
+    { topic: 'music', kind: 'question', text: 'Can you play a musical instrument? Which one would you like to learn?', ru: 'Ты умеешь играть на музыкальном инструменте? На каком хотел бы научиться?', hints: ['can play', 'guitar', 'piano', 'would like to learn'] },
+    { topic: 'music', kind: 'question', text: 'What music do you listen to when you are happy or sad?', ru: 'Какую музыку ты слушаешь, когда тебе радостно или грустно?', hints: ['when I am', 'happy', 'sad', 'listen to'] },
+    // general
+    { topic: 'general', kind: 'question', text: 'How was your day today?', ru: 'Как прошёл твой день?', hints: ['today', 'good', 'tired', 'because'] },
+    { topic: 'general', kind: 'question', text: 'What did you do yesterday evening?', ru: 'Что ты делал вчера вечером?', hints: ['yesterday evening', 'I went', 'I watched', 'I played'] },
+    { topic: 'general', kind: 'question', text: 'What are your plans for the weekend?', ru: 'Какие у тебя планы на выходные?', hints: ['on the weekend', 'I am going to', 'maybe', 'with friends'] },
+    { topic: 'general', kind: 'question', text: 'What do you usually do with your friends?', ru: 'Что ты обычно делаешь с друзьями?', hints: ['usually', 'together', 'play', 'talk'] },
+    { topic: 'general', kind: 'question', text: 'What is your favourite food? Why?', ru: 'Какое у тебя любимое блюдо? Почему?', hints: ['favourite food', 'because', 'delicious', 'eat'] },
+    { topic: 'general', kind: 'question', text: 'What is one thing you want to learn this year?', ru: 'Чему одному ты хочешь научиться в этом году?', hints: ['this year', 'I want to learn', 'because', 'try'] },
+    { topic: 'general', kind: 'sentence', text: 'Write one sentence about your morning today.', ru: 'Напиши одно предложение о своём сегодняшнем утре.', hints: ['this morning', 'I woke up', 'then', 'at'] }
+  ],
+  B2: [
+    // gaming
+    { topic: 'gaming', kind: 'question', text: 'Do you think video games can teach useful skills? Explain your opinion.', ru: 'Считаешь ли ты, что видеоигры могут обучать полезным навыкам? Объясни свою точку зрения.', hints: ['skills', 'teamwork', 'problem-solving', 'I believe', 'on the other hand'] },
+    { topic: 'gaming', kind: 'question', text: 'How have video games changed since you were a child?', ru: 'Как изменились видеоигры с тех пор, как ты был ребёнком?', hints: ['graphics', 'online', 'compared to', 'have changed'] },
+    { topic: 'gaming', kind: 'question', text: 'Some people say gaming is a waste of time. Do you agree? Why or why not?', ru: 'Некоторые говорят, что игры — пустая трата времени. Согласен ли ты? Почему да или нет?', hints: ['waste of time', 'although', 'in my view', 'beneficial'] },
+    { topic: 'gaming', kind: 'question', text: 'What makes a game truly memorable for you? Give an example.', ru: 'Что делает игру по-настоящему запоминающейся для тебя? Приведи пример.', hints: ['memorable', 'atmosphere', 'storyline', 'character'] },
+    { topic: 'gaming', kind: 'question', text: 'How do you feel about pay-to-win games and in-game purchases?', ru: 'Как ты относишься к играм с победой за деньги и внутриигровым покупкам?', hints: ['unfair', 'purchase', 'advantage', 'I think'] },
+    { topic: 'gaming', kind: 'question', text: 'If you could design your own game, what would it be about?', ru: 'Если бы ты мог придумать свою игру, о чём бы она была?', hints: ['imagine', 'would be', 'set in', 'character'] },
+    // movies
+    { topic: 'movies', kind: 'question', text: 'What makes a film unforgettable for you? Give an example.', ru: 'Что делает фильм незабываемым для тебя? Приведи пример.', hints: ['unforgettable', 'cinematography', 'plot', 'performance'] },
+    { topic: 'movies', kind: 'question', text: 'Do you prefer watching films in the original language or dubbed? Why?', ru: 'Ты предпочитаешь смотреть фильмы в оригинале или в дубляже? Почему?', hints: ['original language', 'subtitles', 'dubbed', 'atmosphere'] },
+    { topic: 'movies', kind: 'question', text: 'How have streaming services changed the way we watch films?', ru: 'Как стриминговые сервисы изменили то, как мы смотрим фильмы?', hints: ['streaming', 'release', 'cinema', 'binge-watch'] },
+    { topic: 'movies', kind: 'sentence', text: 'Write two or three sentences comparing a film with the book it is based on.', ru: 'Напиши два-три предложения, сравнив фильм с книгой, по которой он снят.', hints: ['compared with', 'the book', 'adaptation', 'in my opinion'] },
+    { topic: 'movies', kind: 'question', text: 'Which film character do you find most inspiring, and why?', ru: 'Какой герой фильма вдохновляет тебя больше всего и почему?', hints: ['inspiring', 'determined', 'role model', 'because'] },
+    { topic: 'movies', kind: 'question', text: "Do you think awards like the Oscars really measure a film's quality?", ru: 'Считаешь ли ты, что награды вроде «Оскара» действительно отражают качество фильма?', hints: ['award', 'quality', 'popularity', 'in my opinion'] },
+    // music
+    { topic: 'music', kind: 'question', text: 'How has the way you listen to music changed over the last few years?', ru: 'Как изменилось то, как ты слушаешь музыку, за последние несколько лет?', hints: ['used to', 'streaming', 'playlists', 'nowadays'] },
+    { topic: 'music', kind: 'question', text: 'Do you think live concerts are better than studio recordings? Why?', ru: 'Считаешь ли ты, что живые концерты лучше студийных записей? Почему?', hints: ['live', 'atmosphere', 'energy', 'studio version'] },
+    { topic: 'music', kind: 'question', text: 'What role does music play in your daily life?', ru: 'Какую роль музыка играет в твоей повседневной жизни?', hints: ['role', 'mood', 'background', 'whenever'] },
+    { topic: 'music', kind: 'question', text: 'Can a song change the way you feel? Give an example.', ru: 'Может ли песня изменить твоё настроение? Приведи пример.', hints: ['reminds me', 'mood', 'melody', 'lyrics'] },
+    { topic: 'music', kind: 'question', text: 'Why do some songs become popular all over the world while others stay unknown?', ru: 'Почему одни песни становятся популярными во всём мире, а другие остаются неизвестными?', hints: ['catchy', 'promotion', 'social media', 'lyrics'] },
+    { topic: 'music', kind: 'question', text: 'If you could learn any musical instrument, which one would you choose and why?', ru: 'Если бы ты мог научиться играть на любом инструменте, какой бы выбрал и почему?', hints: ['would choose', 'instrument', 'practice', 'because'] },
+    // general
+    { topic: 'general', kind: 'question', text: "What is something you have always wanted to try, and why haven't you tried it yet?", ru: 'Что ты всегда хотел попробовать и почему ещё не попробовал?', hints: ['have always wanted', "haven't tried", 'afraid', 'opportunity'] },
+    { topic: 'general', kind: 'question', text: 'How do you deal with stress or a difficult day?', ru: 'Как ты справляешься со стрессом или тяжёлым днём?', hints: ['deal with', 'calm down', 'exercise', 'talk to'] },
+    { topic: 'general', kind: 'question', text: 'Describe a person who has influenced you a lot.', ru: 'Опиши человека, который сильно на тебя повлиял.', hints: ['influence', 'taught me', 'role model', 'support'] },
+    { topic: 'general', kind: 'question', text: 'What is more important for success: talent or hard work?', ru: 'Что важнее для успеха: талант или упорный труд?', hints: ['hard work', 'talent', 'success', 'in my opinion'] },
+    { topic: 'general', kind: 'question', text: 'How do you think life will be different ten years from now?', ru: 'Как, по-твоему, жизнь изменится через десять лет?', hints: ['future', 'will', 'probably', 'technology'] },
+    { topic: 'general', kind: 'question', text: 'What is one habit you would like to change? Why?', ru: 'Какую одну привычку ты хотел бы изменить? Почему?', hints: ['habit', 'would like to', 'change', 'because'] },
+    { topic: 'general', kind: 'question', text: 'Do you think social media brings people closer or makes them more distant?', ru: 'Считаешь ли ты, что соцсети сближают людей или делают их более далёкими?', hints: ['social media', 'closer', 'distant', 'although'] },
+    { topic: 'general', kind: 'sentence', text: 'Write two or three sentences about a decision you made that changed something in your life.', ru: 'Напиши два-три предложения о решении, которое что-то изменило в твоей жизни.', hints: ['decision', 'changed', 'eventually', 'looking back'] }
+  ]
+};
+
 const requiredWords = {
   A2: ['friend', 'suddenly', 'because', 'music', 'door', 'secret', 'laugh', 'victory', 'dream', 'song', 'game', 'film', 'happy', 'strange', 'together', 'idea', 'night', 'journey'],
   B2: ['although', 'unexpectedly', 'despite', 'meanwhile', 'consequently', 'apparently', 'fascinated', 'challenge', 'discover', 'imagine', 'whisper', 'escape', 'eventually', 'nevertheless', 'remarkable', 'anxious', 'reluctant', 'perspective']
@@ -201,4 +269,4 @@ const topicTitles = {
 
 const bucket = (level) => (level === 'B1' || level === 'B2' ? 'B2' : 'A2');
 
-module.exports = { quizzes, words, stories, phrases, requiredWords, topicTitles, bucket };
+module.exports = { quizzes, words, stories, phrases, talks, requiredWords, topicTitles, bucket };
