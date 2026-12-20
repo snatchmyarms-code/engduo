@@ -83,7 +83,7 @@ node server.js          # http://localhost:3000
 
 ### Готово: постоянная ссылка
 
-**🔗 https://engduo.onrender.com** — сервис уже задеплоен на Render (бесплатный тариф, Франкфурт, автодеплой при пуше в `main`).
+**🔗 https://engduo.onrender.com** — сервис уже задеплоен на Render (бесплатный тариф, Франкфурт).
 Просто откройте ссылку и создайте комнату; друг открывает эту же ссылку и входит по коду. Бесплатный инстанс засыпает после ~15 минут простоя, поэтому первый заход может будить 30–60 секунд.
 
 ### Вариант 1: туннель с этого компьютера (быстро, но ПК должен быть включён)
@@ -119,7 +119,7 @@ node server.js          # http://localhost:3000
 
 Проект — обычный Node-сервер без зависимостей, его можно залить на любой хостинг с поддержкой Node и WebSocket/SSE (SSE работает поверх обычного HTTP):
 
-- **Render.com** (используется сейчас): GitHub-репозиторий → *New Web Service* → Runtime **Node** → Build Command: `npm install --omit=dev` → Start Command: `node server.js` → Deploy. Сервис создан через Render CLI: id `srv-dcjt6bbtqb8s73f65hbg`, дашборд — https://dashboard.render.com/web/srv-dcjt6bbtqb8s73f65hbg. Бесплатный инстанс засыпает после ~15 минут простоя (первый заход может будить 30–60 секунд), зато ссылка постоянная и HTTPS.
+- **Render.com** (используется сейчас): GitHub-репозиторий → *New Web Service* → Runtime **Node** → Build Command: `npm install --omit=dev` → Start Command: `node server.js` → Deploy. Сервис создан через Render CLI: id `srv-dcjt6bbtqb8s73f65hbg`, дашборд — https://dashboard.render.com/web/srv-dcjt6bbtqb8s73f65hbg. Автодеплой по push пока не срабатывает (GitHub-приложение Render к репозиторию не подключено), поэтому изменения выкатываются кнопкой **Manual Deploy → Deploy latest commit** в дашборде или командой `render deploys create srv-dcjt6bbtqb8s73f65hbg`. Бесплатный инстанс засыпает после ~15 минут простоя (первый заход может будить 30–60 секунд), зато ссылка постоянная и HTTPS.
 - **Railway / Fly.io / Koyeb** — аналогично: `node server.js`, трафик на порт из `process.env.PORT`.
 - **Свой VPS** — `node server.js` под systemd/PM2 + reverse proxy (Caddy/Nginx) для HTTPS.
 
