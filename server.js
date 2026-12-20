@@ -12,23 +12,27 @@ const PUBLIC_DIR = path.join(__dirname, 'public');
 const LEVELS = ['A1', 'A2', 'B1', 'B2'];
 const TOPICS = ['gaming', 'movies', 'music', 'general'];
 const AVATARS = ['🎮', '🎬', '🎵', '🦊', '🐼', '🚀', '👾', '🐸', '🎧', '⚡', '🌟', '🍕'];
-const MODE_TITLES = { quiz: 'Викторина', word: 'Объясни и угадай', story: 'Цепочка историй', pron: 'Произношение', talk: 'Разговор' };
+const MODE_TITLES = { quiz: 'Викторина', word: 'Объясни и угадай', story: 'Цепочка историй', talk: 'Разговор', learn: 'Учебная часть' };
 // Rounds each game plays unless the room changes them in the lobby (1..20).
-const ROUND_DEFAULTS = { quiz: 8, word: 4, story: 6, pron: 4, talk: 6 };
+const ROUND_DEFAULTS = { quiz: 8, word: 4, story: 6, talk: 6, learn: 8 };
 const ROUND_MIN = 1;
 const ROUND_MAX = 20;
+// The learning test has 12 questions per level, so it can't be longer than that.
+const ROUND_MAX_BY_MODE = { learn: 12 };
+const maxRoundsFor = (mode) => ROUND_MAX_BY_MODE[mode] || ROUND_MAX;
+// Only timed modes keep a deadline. Talk Time and the learning section are
+// deliberately untimed: players often talk in Discord at their own pace.
 const T = process.env.ENGDUO_FAST
-  ? { quiz: 3000, quizReveal: 1000, word: 4000, wordReveal: 1000, story: 4000, pron: 4000, pronResult: 1500, pronTimeout: 800, talk: 4000 }
-  : { quiz: 20000, quizReveal: 3500, word: 75000, wordReveal: 3000, story: 90000, pron: 60000, pronResult: 20000, pronTimeout: 8000, talk: 90000 };
+  ? { quiz: 3000, quizReveal: 1000, word: 4000, wordReveal: 1000, story: 4000 }
+  : { quiz: 20000, quizReveal: 3500, word: 75000, wordReveal: 3000, story: 90000 };
 
 // Assign stable ids to content items.
 for (const b of ['A2', 'B2']) {
   C.quizzes[b] = C.quizzes[b].map((q, i) => ({ ...q, id: `q-${b}-${i}` }));
   C.words[b] = C.words[b].map((w, i) => ({ ...w, id: `w-${b}-${i}` }));
-  C.phrases[b] = C.phrases[b].map((p, i) => ({ ...p, id: `p-${b}-${i}` }));
   C.talks[b] = C.talks[b].map((t, i) => ({ ...t, id: `t-${b}-${i}` }));
+  C.stories[b] = C.stories[b].map((s, i) => ({ ...s, id: `s-${b}-${i}` }));
 }
-C.stories = C.stories.map((s, i) => ({ ...s, id: `s-${i}` }));
 
 // ---------------------------------------------------------------------------
 // Rooms
@@ -142,6 +146,11 @@ function buildState(room, viewerId) {
   };
 }
 
+function publicQuestion(q) {
+  const { answer, explain, ...rest } = q;
+  return rest;
+}
+
 function buildGameView(room, viewerId) {
   const g = room.game;
   const base = {
@@ -175,15 +184,61 @@ function buildGameView(room, viewerId) {
     base.prompt = g.prompt;
     base.lines = g.lines;
     base.requiredWord = g.requiredWord;
-  } else if (g.mode === 'pron') {
-    base.phrase = g.phrase;
-    base.results = g.results;
-    base.lastResult = g.results.length ? g.results[g.results.length - 1] : null;
+    base.minWords = g.minWords;
+    base.bonusWords = g.bonusWords;
+    base.minSentences = g.minSentences;
   } else if (g.mode === 'talk') {
     base.prompt = g.prompt;
     base.answers = g.answers;
     base.minWords = g.minWords;
     base.bonusWords = g.bonusWords;
+    base.minSentences = g.minSentences;
+  } else if (g.mode === 'learn') {
+    const order = currentOrder(room);
+    const me = room.players[viewerId];
+    const level = me && C.lessons[me.level] ? me.level : 'A2';
+    const bank = g.tests && g.tests[viewerId] ? g.tests[viewerId] : [];
+    const progress = g.progress[viewerId] || 0;
+    const done = !!(g.done && g.done[viewerId]);
+    const fb = g.feedback && g.feedback[viewerId];
+    const current = g.phase === 'test' && !done ? bank[progress] : null;
+    base.round = g.phase === 'test' ? Math.min(progress + 1, g.rounds) : 1;
+    base.lesson = C.lessons[level];
+    base.lessonLevel = level;
+    base.learn = {
+      ready: !!(g.ready && g.ready[viewerId]),
+      status: order.map((id) => ({
+        id,
+        name: room.players[id].name,
+        level: room.players[id].level,
+        isMe: id === viewerId,
+        ready: !!(g.ready && g.ready[id]),
+        done: !!(g.done && g.done[id]),
+        progress: g.progress[id] || 0,
+        score: g.scores[id] || 0
+      })),
+      test: {
+        total: g.rounds,
+        index: progress,
+        finished: done,
+        current: current ? publicQuestion(current) : null,
+        feedback: fb
+          ? { chosen: fb.chosen, correct: fb.correct, answer: fb.answer, explain: fb.explain, points: fb.points, q: fb.q }
+          : null,
+        score: g.scores[viewerId] || 0
+      },
+      review:
+        g.phase === 'finished' && g.tests && g.tests[viewerId]
+          ? g.tests[viewerId].map((item, i) => ({
+              tense: item.tense,
+              q: item.q,
+              options: item.options,
+              correct: item.answer,
+              explain: item.explain,
+              chosen: g.review && g.review[viewerId] && g.review[viewerId][i] ? g.review[viewerId][i].chosen : null
+            }))
+          : []
+    };
   }
   return base;
 }
@@ -238,11 +293,6 @@ function normalize(text) {
     .trim();
 }
 
-function tokenize(text) {
-  const n = normalize(text);
-  return n ? n.split(' ') : [];
-}
-
 function containsPhrase(textNorm, phraseNorm) {
   if (!textNorm || !phraseNorm) return false;
   return ` ${textNorm} `.includes(` ${phraseNorm} `);
@@ -257,30 +307,53 @@ function hasRequiredWord(text, required) {
   return re.test(text);
 }
 
-function lcsLength(a, b) {
-  const n = a.length;
-  const m = b.length;
-  if (!n || !m) return 0;
-  let prev = new Uint16Array(m + 1);
-  let cur = new Uint16Array(m + 1);
-  for (let i = 1; i <= n; i++) {
-    for (let j = 1; j <= m; j++) {
-      cur[j] = a[i - 1] === b[j - 1] ? prev[j - 1] + 1 : Math.max(prev[j], cur[j - 1]);
-    }
-    const t = prev;
-    prev = cur;
-    cur = t;
-    cur.fill(0);
-  }
-  return prev[m];
+function countSentences(text) {
+  return String(text || '')
+    .split(/[.!?]+/)
+    .map((part) => part.trim())
+    .filter(Boolean).length;
 }
 
-function scorePronunciation(target, transcript) {
-  const t = tokenize(target);
-  const s = tokenize(transcript);
-  if (!t.length) return 0;
-  const lcs = lcsLength(t, s);
-  return Math.max(0, Math.min(100, Math.round((lcs / t.length) * 100)));
+function shuffle(arr) {
+  const copy = arr.slice();
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+// How much each level must write. These requirements are the main difficulty
+// difference between A2/B1 and B2: B2 writers have to produce complex,
+// multi-sentence answers and use a wider vocabulary.
+function storyRulesFor(level) {
+  switch (level) {
+    case 'A1':
+      return { minWords: 6, bonusWords: 10, minSentences: 1 };
+    case 'A2':
+      return { minWords: 8, bonusWords: 14, minSentences: 1 };
+    case 'B1':
+      return { minWords: 14, bonusWords: 24, minSentences: 2 };
+    case 'B2':
+      return { minWords: 18, bonusWords: 30, minSentences: 2 };
+    default:
+      return { minWords: 8, bonusWords: 14, minSentences: 1 };
+  }
+}
+
+function talkRulesFor(level) {
+  switch (level) {
+    case 'A1':
+      return { minWords: 4, bonusWords: 10, minSentences: 1, task: 'Ответь 1–2 простыми предложениями.' };
+    case 'A2':
+      return { minWords: 6, bonusWords: 14, minSentences: 1, task: 'Ответь 1–2 предложениями и объясни почему.' };
+    case 'B1':
+      return { minWords: 14, bonusWords: 28, minSentences: 2, task: 'Ответь 2–3 предложениями: мнение + причина.' };
+    case 'B2':
+      return { minWords: 24, bonusWords: 45, minSentences: 3, task: 'Ответь 3–4 предложениями: мнение → причина → пример или деталь.' };
+    default:
+      return { minWords: 6, bonusWords: 14, minSentences: 1, task: 'Ответь 1–2 предложениями и объясни почему.' };
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -306,8 +379,8 @@ function startGame(room, pid, mode) {
   if (mode === 'quiz') startQuiz(room, rounds);
   else if (mode === 'word') startWord(room, rounds);
   else if (mode === 'story') startStory(room, rounds);
-  else if (mode === 'pron') startPron(room, rounds);
   else if (mode === 'talk') startTalk(room, rounds);
+  else if (mode === 'learn') startLearn(room, rounds);
   return ok();
 }
 
@@ -495,7 +568,16 @@ function timeoutWord(room) {
 function startStory(room, rounds) {
   const order = currentOrder(room);
   const used = new Set();
-  const prompt = pickItem(C.stories, roomTopics(room), new Set());
+  // The shared story uses the bank of the strongest player in the room, so a
+  // B2 player never gets the same simple A2 premises. Each player's own turn
+  // still has requirements matched to their exact level.
+  const strongest = order
+    .map((id) => room.players[id].level)
+    .sort((a, b) => LEVELS.indexOf(b) - LEVELS.indexOf(a))[0];
+  const bank = C.bucket(strongest);
+  const chosen = pickItem(C.stories[bank], roomTopics(room), new Set());
+  const prompt = { ...chosen, level: strongest };
+  const rules = storyRulesFor(room.players[order[0]].level);
   room.game = {
     mode: 'story',
     rounds,
@@ -508,6 +590,9 @@ function startStory(room, rounds) {
     lines: [],
     prompt,
     requiredWord: pickRequiredWord(room, order[0], used),
+    minWords: rules.minWords,
+    bonusWords: rules.bonusWords,
+    minSentences: rules.minSentences,
     deadline: now() + T.story,
     winner: null
   };
@@ -522,6 +607,10 @@ function advanceStory(room, line, pointsForPid) {
   if (g.index >= g.rounds) return finishGame(room);
   g.active = g.order[g.index % g.order.length];
   g.requiredWord = pickRequiredWord(room, g.active, g.used);
+  const rules = storyRulesFor(room.players[g.active].level);
+  g.minWords = rules.minWords;
+  g.bonusWords = rules.bonusWords;
+  g.minSentences = rules.minSentences;
   g.deadline = now() + T.story;
   broadcast(room);
 }
@@ -533,12 +622,17 @@ function storySubmit(room, pid, text) {
   if (pid !== g.active) return err('Сейчас ход другого игрока.');
   if (now() > g.deadline) return err('Время вышло.');
   const clean = String(text || '').replace(/\s+/g, ' ').trim();
-  if (!clean) return err('Напиши предложение на английском.');
-  if (clean.length > 400) return err('Слишком длинное предложение (максимум 400 символов).');
+  if (!clean) return err('Напиши продолжение истории на английском.');
+  if (clean.length > 500) return err('Слишком длинный ответ (максимум 500 символов).');
   const wordsArr = clean.split(' ').filter(Boolean);
-  if (wordsArr.length < 3) return err('Слишком коротко — нужно хотя бы 3 слова.');
+  if (wordsArr.length < g.minWords) {
+    return err(`Слишком коротко — для твоего уровня нужно хотя бы ${g.minWords} ${wordsRu(g.minWords)}.`);
+  }
+  if (countSentences(clean) < g.minSentences) {
+    return err(`Нужно минимум ${g.minSentences} ${sentencesRu(g.minSentences)} — раздели их точками.`);
+  }
   if (!hasRequiredWord(clean, g.requiredWord)) return err(`Не забудь вставить слово «${g.requiredWord}».`);
-  const points = 10 + (wordsArr.length >= 8 ? 2 : 0);
+  const points = 10 + (wordsArr.length >= g.bonusWords ? 2 : 0);
   advanceStory(room, { pid, name: room.players[pid].name, text: clean, ts: now() }, { pid, points });
   return ok();
 }
@@ -549,72 +643,110 @@ function timeoutStory(room) {
   advanceStory(room, { pid: g.active, name: p.name, text: '', skipped: true, ts: now() }, null);
 }
 
-// ----- Pronunciation ---------------------------------------------------------
+// ----- Learning section ------------------------------------------------------
+// Both players study their own level's 12-tense guide without a timer, mark
+// themselves ready, and then take an untimed test at their own pace. Test
+// questions are private: each viewer only receives their own current question.
 
-function startPron(room, rounds) {
+function buildLearnTest(level, rounds) {
+  const bank = C.lessonTests[level] || C.lessonTests.A2;
+  return shuffle(bank)
+    .slice(0, Math.min(rounds, bank.length))
+    .map((q) => withShuffledOptions(q));
+}
+
+function startLearn(room, rounds) {
   const order = currentOrder(room);
+  const tests = {};
+  const review = {};
+  for (const id of order) {
+    tests[id] = buildLearnTest(room.players[id].level, rounds);
+    review[id] = new Array(rounds).fill(null);
+  }
   room.game = {
-    mode: 'pron',
+    mode: 'learn',
     rounds,
     index: 0,
     order,
-    active: order[0],
-    phase: 'speaking',
+    active: null,
+    phase: 'study',
     scores: zero(order),
-    used: new Set(),
-    results: [],
-    phrase: null,
+    ready: Object.fromEntries(order.map((id) => [id, false])),
+    progress: zero(order),
+    done: Object.fromEntries(order.map((id) => [id, false])),
+    tests,
+    feedback: {},
+    review,
     deadline: 0,
     winner: null
   };
-  nextPhrase(room, true);
-}
-
-function nextPhrase(room, first) {
-  const g = room.game;
-  if (!first) g.index++;
-  if (g.index >= g.rounds) return finishGame(room);
-  g.active = g.order[g.index % g.order.length];
-  const p = room.players[g.active];
-  const phrase = pickItem(C.phrases[C.bucket(p.level)], roomTopics(room), g.used);
-  g.used.add(phrase.id);
-  g.phrase = { ...phrase, level: p.level };
-  g.phase = 'speaking';
-  g.deadline = now() + T.pron;
   broadcast(room);
 }
 
-function pronSubmit(room, pid, transcript) {
+function learnReady(room, pid) {
   const g = room.game;
-  if (!g || g.mode !== 'pron') return err('Сейчас не идёт тренировка произношения.');
-  if (g.phase !== 'speaking') return err('Сейчас не твой ход.');
-  if (pid !== g.active) return err('Сейчас говорит другой игрок.');
-  if (now() > g.deadline) return err('Время вышло.');
-  const said = String(transcript || '').trim().slice(0, 600);
-  if (!said) return err('Речь не распознана — попробуй сказать ещё раз.');
-  const score = scorePronunciation(g.phrase.text, said);
-  const points = Math.round(score / 10);
-  award(room, pid, points);
-  g.results.push({ pid, name: room.players[pid].name, target: g.phrase.text, transcript: said, score, points, ts: now() });
-  g.phase = 'result';
-  g.deadline = now() + T.pronResult;
+  if (!g || g.mode !== 'learn') return err('Сейчас не идёт учебная часть.');
+  if (g.phase !== 'study') return err('Тест уже начался.');
+  if (g.ready[pid]) return ok();
+  g.ready[pid] = true;
+  if (g.order.every((id) => g.ready[id])) {
+    g.phase = 'test';
+    g.active = null;
+    g.index = 0;
+    for (const id of g.order) {
+      g.progress[id] = 0;
+      g.done[id] = false;
+    }
+    g.feedback = {};
+    sys(room, 'Оба игрока изучили теорию — начинаем небольшой тест!');
+  }
   broadcast(room);
   return ok();
 }
 
-function timeoutPron(room) {
+function learnAnswer(room, pid, option) {
   const g = room.game;
-  g.results.push({ pid: g.active, name: room.players[g.active].name, target: g.phrase.text, transcript: '', score: 0, points: 0, timedOut: true, ts: now() });
-  g.phase = 'result';
-  g.deadline = now() + T.pronTimeout;
+  if (!g || g.mode !== 'learn') return err('Сейчас не идёт учебная часть.');
+  if (g.phase !== 'test') return err('Сначала изучи теорию и нажми «Готов к тесту».');
+  if (g.done[pid]) return err('Ты уже прошёл тест — ждём партнёра.');
+  if (g.feedback[pid]) return err('Сначала нажми «Следующий вопрос».');
+  const q = g.tests[pid] && g.tests[pid][g.progress[pid]];
+  if (!q) return err('Вопрос не найден — попробуй перезагрузить страницу.');
+  const idx = Number(option);
+  if (!Number.isInteger(idx) || idx < 0 || idx >= q.options.length) return err('Некорректный ответ.');
+  const correct = idx === q.answer;
+  const points = correct ? 10 : 0;
+  if (points) award(room, pid, points);
+  g.feedback[pid] = {
+    chosen: idx,
+    correct,
+    answer: q.answer,
+    explain: q.explain,
+    points,
+    q: q.q
+  };
+  g.review[pid][g.progress[pid]] = { chosen: idx, correct };
   broadcast(room);
+  return ok({ correct, points });
 }
 
-function pronNext(room, pid) {
+function learnNext(room, pid) {
   const g = room.game;
-  if (!g || g.mode !== 'pron' || g.phase !== 'result') return err('Сейчас нельзя перейти дальше.');
-  if (pid !== g.active) return err('Дальше переходит тот, кто говорит.');
-  nextPhrase(room, false);
+  if (!g || g.mode !== 'learn') return err('Сейчас не идёт учебная часть.');
+  if (g.phase !== 'test') return err('Сейчас нельзя перейти дальше.');
+  if (!g.feedback[pid]) return err('Сначала ответь на вопрос.');
+  delete g.feedback[pid];
+  g.progress[pid]++;
+  if (g.progress[pid] >= g.rounds) {
+    g.progress[pid] = g.rounds;
+    g.done[pid] = true;
+    sys(room, `${room.players[pid].name} завершил(а) тест.`);
+  }
+  if (g.order.every((id) => g.done[id])) {
+    finishGame(room);
+    return ok();
+  }
+  broadcast(room);
   return ok();
 }
 
@@ -630,10 +762,12 @@ function wordsRu(n) {
   return 'слов';
 }
 
-function talkRulesFor(level) {
-  return C.bucket(level) === 'B2'
-    ? { minWords: 5, bonusWords: 14 }
-    : { minWords: 3, bonusWords: 8 };
+function sentencesRu(n) {
+  const m10 = n % 10;
+  const m100 = n % 100;
+  if (m10 === 1 && m100 !== 11) return 'предложение';
+  if (m10 >= 2 && m10 <= 4 && !(m100 >= 12 && m100 <= 14)) return 'предложения';
+  return 'предложений';
 }
 
 function startTalk(room, rounds) {
@@ -649,8 +783,9 @@ function startTalk(room, rounds) {
     used: new Set(),
     answers: [],
     prompt: null,
-    minWords: 3,
-    bonusWords: 8,
+    minWords: 6,
+    bonusWords: 14,
+    minSentences: 1,
     deadline: 0,
     winner: null
   };
@@ -666,12 +801,13 @@ function nextTalkPrompt(room, first) {
   const list = C.talks[C.bucket(p.level)] || C.talks.A2;
   const item = pickItem(list, roomTopics(room), g.used);
   g.used.add(item.id);
-  g.prompt = { ...item, level: p.level };
   const rules = talkRulesFor(p.level);
+  g.prompt = { ...item, level: p.level, task: rules.task };
   g.minWords = rules.minWords;
   g.bonusWords = rules.bonusWords;
+  g.minSentences = rules.minSentences;
   g.phase = 'answering';
-  g.deadline = now() + T.talk;
+  g.deadline = 0; // no timer: the pair talks in Discord at their own pace
   broadcast(room);
 }
 
@@ -686,13 +822,15 @@ function talkSubmit(room, pid, text) {
   if (!g || g.mode !== 'talk') return err('Сейчас не идёт игра «Разговор».');
   if (g.phase !== 'answering') return err('Сейчас нельзя ответить.');
   if (pid !== g.active) return err('Сейчас отвечает другой игрок — подожди своей очереди.');
-  if (now() > g.deadline) return err('Время вышло.');
   const clean = String(text || '').replace(/\s+/g, ' ').trim();
   if (!clean) return err('Напиши свой ответ на английском.');
-  if (clean.length > 600) return err('Слишком длинный ответ (максимум 600 символов).');
+  if (clean.length > 800) return err('Слишком длинный ответ (максимум 800 символов).');
   const words = clean.split(' ').filter(Boolean);
   if (words.length < g.minWords) {
-    return err(`Слишком коротко — нужно хотя бы ${g.minWords} ${wordsRu(g.minWords)}.`);
+    return err(`Слишком коротко — для твоего уровня нужно хотя бы ${g.minWords} ${wordsRu(g.minWords)}.`);
+  }
+  if (countSentences(clean) < g.minSentences) {
+    return err(`Нужно минимум ${g.minSentences} ${sentencesRu(g.minSentences)} — раздели их точками.`);
   }
   const points = 10 + (words.length >= g.bonusWords ? 2 : 0);
   award(room, pid, points);
@@ -703,24 +841,11 @@ function talkSubmit(room, pid, text) {
     promptRu: g.prompt.ru,
     text: clean,
     words: words.length,
+    sentences: countSentences(clean),
     points,
     ts: now()
   });
   return ok();
-}
-
-function timeoutTalk(room) {
-  const g = room.game;
-  advanceTalk(room, {
-    pid: g.active,
-    name: room.players[g.active].name,
-    prompt: g.prompt.text,
-    promptRu: g.prompt.ru,
-    text: '',
-    skipped: true,
-    points: 0,
-    ts: now()
-  });
 }
 
 // ---------------------------------------------------------------------------
@@ -802,8 +927,9 @@ function handleAction(room, pid, body) {
         return err('Количество раундов можно менять в лобби или после окончания игры.');
       }
       const rounds = Number(body.rounds);
-      if (!Number.isInteger(rounds) || rounds < ROUND_MIN || rounds > ROUND_MAX) {
-        return err(`Количество раундов — целое число от ${ROUND_MIN} до ${ROUND_MAX}.`);
+      const max = maxRoundsFor(mode);
+      if (!Number.isInteger(rounds) || rounds < ROUND_MIN || rounds > max) {
+        return err(`Количество раундов — целое число от ${ROUND_MIN} до ${max}.`);
       }
       room.settings[mode] = rounds;
       broadcast(room);
@@ -819,10 +945,12 @@ function handleAction(room, pid, body) {
       return storySubmit(room, pid, body.text);
     case 'talkSubmit':
       return talkSubmit(room, pid, body.text);
-    case 'pronSubmit':
-      return pronSubmit(room, pid, body.transcript);
-    case 'pronNext':
-      return pronNext(room, pid);
+    case 'learnReady':
+      return learnReady(room, pid);
+    case 'learnAnswer':
+      return learnAnswer(room, pid, body.option);
+    case 'learnNext':
+      return learnNext(room, pid);
     case 'endGame': {
       if (!room.game) return ok();
       const g = room.game;
@@ -1109,16 +1237,10 @@ setInterval(() => {
         if (g.revealUntil && t >= g.revealUntil) advanceAfterReveal(room);
         continue;
       }
-      if (g.phase === 'result' && g.mode === 'pron') {
-        if (t >= g.deadline) nextPhrase(room, false);
-        continue;
-      }
       if (t >= g.deadline) {
         if (g.mode === 'quiz' && g.phase === 'question') timeoutQuiz(room);
         else if (g.mode === 'word' && g.phase === 'describe') timeoutWord(room);
         else if (g.mode === 'story' && g.phase === 'writing') timeoutStory(room);
-        else if (g.mode === 'pron' && g.phase === 'speaking') timeoutPron(room);
-        else if (g.mode === 'talk' && g.phase === 'answering') timeoutTalk(room);
       }
     } catch (e) {
       console.error('[engduo] ticker error:', e);

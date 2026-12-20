@@ -139,7 +139,12 @@ async function autoStory(c, turns = 3) {
       if (st.game.phase === 'finished' && done.size >= turns) return st;
       if (st.game.phase === 'writing' && st.game.active === c.pid && !done.has(st.game.round) && done.size < turns) {
         done.add(st.game.round);
-        const text = `We all go to the ${st.game.requiredWord} and smile together every single night.`;
+        const g = st.game;
+        // Satisfy the current player's requirements: B1/B2 need two sentences.
+        const text =
+          (g.minSentences || 1) >= 2
+            ? `We all go to the ${g.requiredWord} and smile together every single night. Then everyone walks home in silence.`
+            : `We all go to the ${g.requiredWord} and smile together every single night.`;
         const r = await act(c.code, c.pid, { type: 'storySubmit', text });
         if (!r.ok) throw new Error('storySubmit failed: ' + r.error);
       }
@@ -149,27 +154,57 @@ async function autoStory(c, turns = 3) {
   throw new Error('autoStory timeout, game=' + JSON.stringify(c.state && c.state.game && { phase: c.state.game.phase, round: c.state.game.round }));
 }
 
-async function autoPron(c) {
-  const doneSubmit = new Set();
-  const doneNext = new Set();
+async function autoLearn(c, { answerCorrectly = true } = {}) {
+  const answered = new Set();
+  const advanced = new Set();
   const deadline = Date.now() + 40000;
   while (Date.now() < deadline) {
     const st = c.state;
-    if (st && st.game && st.game.mode === 'pron') {
-      if (st.game.phase === 'finished' && st.game.results.filter((x) => x.pid === c.pid).length === 2) return st;
-      if (st.game.phase === 'speaking' && st.game.active === c.pid && !doneSubmit.has(st.game.round)) {
-        doneSubmit.add(st.game.round);
-        const r = await act(c.code, c.pid, { type: 'pronSubmit', transcript: st.game.phrase.text });
-        if (!r.ok) throw new Error('pronSubmit failed: ' + r.error);
-      } else if (st.game.phase === 'result' && st.game.active === c.pid && st.game.lastResult && st.game.lastResult.pid === c.pid && !doneNext.has(st.game.round)) {
-        doneNext.add(st.game.round);
-        const n = await act(c.code, c.pid, { type: 'pronNext' });
-        if (!n.ok) throw new Error('pronNext failed: ' + n.error);
+    const g = st && st.game;
+    if (g && g.mode === 'learn') {
+      if (g.phase === 'finished') return st;
+      if (g.phase === 'study') {
+        if (!g.learn.ready && !answered.has('ready')) {
+          answered.add('ready');
+          const r = await act(c.code, c.pid, { type: 'learnReady' });
+          if (!r.ok) throw new Error('learnReady failed: ' + r.error);
+        }
+      } else if (g.phase === 'test') {
+        const t = g.learn.test;
+        if (!t.finished && t.feedback) {
+          const k = 'next:' + t.index;
+          if (!advanced.has(k)) {
+            advanced.add(k);
+            const r = await act(c.code, c.pid, { type: 'learnNext' });
+            if (!r.ok) throw new Error('learnNext failed: ' + r.error);
+          }
+        } else if (!t.finished && t.current) {
+          const k = 'answer:' + t.index;
+          if (!answered.has(k)) {
+            answered.add(k);
+            const me = st.players.find((p) => p.isMe);
+            const item = (C.lessonTests[me.level] || []).find((x) => x.q === t.current.q);
+            if (!item) throw new Error('learn question not found in content: ' + t.current.q);
+            const correctText = item.options[item.answer];
+            const correctOption = t.current.options.indexOf(correctText);
+            if (correctOption < 0) throw new Error('learn correct option missing after shuffle: ' + correctText);
+            let option = correctOption;
+            if (!answerCorrectly && !answered.has('firstWrong')) {
+              answered.add('firstWrong');
+              option = (correctOption + 1) % t.current.options.length;
+            }
+            const r = await act(c.code, c.pid, { type: 'learnAnswer', option });
+            if (!r.ok) throw new Error('learnAnswer failed: ' + r.error);
+          }
+        }
       }
     }
     await sleep(25);
   }
-  throw new Error('autoPron timeout, game=' + JSON.stringify(c.state && c.state.game && { phase: c.state.game.phase, round: c.state.game.round }));
+  throw new Error(
+    'autoLearn timeout, game=' +
+      JSON.stringify(c.state && c.state.game && { phase: c.state.game.phase, learn: c.state.game.learn && c.state.game.learn.test })
+  );
 }
 
 async function endGame(code, pid) {
@@ -222,9 +257,15 @@ async function main() {
   check(sr.ok, 'talk rounds can be set to 2');
   const settingsState = await c2.wait((s) => s.settings && s.settings.talk === 2, 4000, 'settings broadcast');
   check(
-    settingsState.settings.quiz === 8 && settingsState.settings.word === 4 && settingsState.settings.story === 6 && settingsState.settings.pron === 4,
+    settingsState.settings.quiz === 8 && settingsState.settings.word === 4 && settingsState.settings.story === 6 && settingsState.settings.learn === 8,
     'other modes keep their defaults: ' + JSON.stringify(settingsState.settings)
   );
+  sr = await act(code, p1, { type: 'setRounds', mode: 'learn', rounds: 13 });
+  check(!sr.ok, 'learning test longer than 12 questions rejected');
+  sr = await act(code, p1, { type: 'setRounds', mode: 'learn', rounds: 12 });
+  check(sr.ok, 'learning test accepts 12 questions');
+  sr = await act(code, p1, { type: 'setRounds', mode: 'learn', rounds: 8 });
+  check(sr.ok, 'learning test returns to default 8 questions');
   sr = await act(code, p1, { type: 'setRounds', mode: 'talk', rounds: 0 });
   check(!sr.ok, '0 rounds rejected');
   sr = await act(code, p1, { type: 'setRounds', mode: 'talk', rounds: 21 });
@@ -320,38 +361,107 @@ async function main() {
   check(r.ok, 'story chain started');
   const st1 = await c1.wait((s) => s.game && s.game.mode === 'story' && s.game.phase === 'writing', 4000, 'story start');
   check(st1.game.active === p1, 'first turn belongs to p1');
+  check(st1.game.prompt.level === 'B2', 'shared story uses the B2 premise (the room has a B2 player)');
+  check(st1.game.minWords === 8 && st1.game.minSentences === 1, 'A2 turn needs 8+ words and one sentence');
   const req = st1.game.requiredWord;
   r = await act(code, p1, { type: 'storySubmit', text: 'This sentence is too short' });
   check(!r.ok, 'sentence without the required word is rejected');
   r = await act(code, p2, { type: 'storySubmit', text: `I use the word ${req} here.` });
   check(!r.ok, 'player cannot write on the partner turn');
-  r = await act(code, p1, { type: 'storySubmit', text: `We go to the ${req} tonight.` });
-  check(r.ok, 'valid sentence accepted');
-  await c2.wait((s) => s.game && s.game.mode === 'story' && s.game.round === 2 && s.game.active === p2, 4000, 'story turn 2');
-  check(true, 'turn alternates to p2');
+  r = await act(code, p1, { type: 'storySubmit', text: `We all go to the ${req} tonight with our friends.` });
+  check(r.ok, 'valid A2 sentence accepted');
+  const st2 = await c2.wait((s) => s.game && s.game.mode === 'story' && s.game.round === 2 && s.game.active === p2, 4000, 'story turn 2');
+  check(st2.game.minWords === 18 && st2.game.minSentences === 2, 'B2 turn needs 18+ words and two sentences');
+  r = await act(code, p2, { type: 'storySubmit', text: `We find the ${req} and smile.` });
+  check(!r.ok, 'B2 short one-sentence continuation rejected');
   const [finS1, finS2] = await Promise.all([autoStory(c1, 2), autoStory(c2, 3)]);
   check(finS1.game.phase === 'finished' && finS2.game.phase === 'finished', 'story finished after 6 turns');
-  check(finS1.game.lines.length === 6, 'story has 6 sentences');
-  check(finS1.game.scores[p1] === 34 && finS1.game.scores[p2] === 36, 'story scores 34/36 (10 + bonus for 8+ words): ' + JSON.stringify(finS1.game.scores));
+  check(finS1.game.lines.length === 6, 'story has 6 turns');
+  check(finS1.game.scores[p1] === 30 && finS1.game.scores[p2] === 30, 'story scores 30/30: ' + JSON.stringify(finS1.game.scores));
   await endGame(code, p1);
   await c1.wait((s) => s.game === null, 3000, 'story lobby');
 
-  // --- pronunciation ---
-  console.log('\n[pron]');
-  r = await act(code, p1, { type: 'startGame', mode: 'pron' });
-  check(r.ok, 'pronunciation started');
-  const pr1 = await c1.wait((s) => s.game && s.game.mode === 'pron' && s.game.phase === 'speaking', 4000, 'pron start');
-  check(pr1.game.active === p1 && pr1.game.phrase && pr1.game.phrase.text, 'phrase shown, p1 turn');
-  check(pr1.game.phrase.level === 'A2', 'p1 gets an A2 phrase');
-  r = await act(code, p2, { type: 'pronSubmit', transcript: 'hi' });
-  check(!r.ok, 'p2 cannot submit on p1 turn');
-  const [finP1, finP2] = await Promise.all([autoPron(c1), autoPron(c2)]);
-  check(finP1.game.phase === 'finished' && finP2.game.phase === 'finished', 'pronunciation finished after 4 rounds');
-  check(finP1.game.results.length === 4 && finP1.game.results.every((x) => x.score === 100), 'all 4 attempts scored 100');
-  check(finP1.game.scores[p1] === 20 && finP1.game.scores[p2] === 20, 'pron scores 20/20: ' + JSON.stringify(finP1.game.scores));
-  check(finP1.game.results.some((x) => x.target && x.target !== undefined) && c1.events.some((e) => e.game && e.game.mode === 'pron' && e.game.phrase && e.game.phrase.level === 'B2'), 'p2 got B2-level phrases');
+  // --- learning section ---
+  console.log('\n[learn]');
+  const setLearn = await act(code, p1, { type: 'setRounds', mode: 'learn', rounds: 2 });
+  check(setLearn.ok, 'learning test rounds set to 2');
+  r = await act(code, p1, { type: 'startGame', mode: 'learn' });
+  check(r.ok, 'learning section started');
+  const l1 = await c1.wait((s) => s.game && s.game.mode === 'learn' && s.game.phase === 'study', 4000, 'learn study p1');
+  const l2 = await c2.wait((s) => s.game && s.game.mode === 'learn' && s.game.phase === 'study', 4000, 'learn study p2');
+  check(l1.game.lessonLevel === 'A2' && l2.game.lessonLevel === 'B2', 'each player gets the lesson for their exact level');
+  check(
+    l1.game.lesson.tenses.length === 12 && l1.game.lesson.tenses.every((t) => t.name && t.why && t.examples.length >= 2),
+    'A2 lesson has all 12 tenses with explanations and examples'
+  );
+  check(l2.game.lesson.tenses.length === 12, 'B2 lesson has all 12 tenses');
+  check(
+    l1.game.lesson.title !== l2.game.lesson.title &&
+      l1.game.lesson.tenses[0].examples[0].en !== l2.game.lesson.tenses[0].examples[0].en,
+    'A2 and B2 get different learning material'
+  );
+  check(l1.game.deadline === null, 'learning section is untimed');
+  r = await act(code, p1, { type: 'learnAnswer', option: 0 });
+  check(!r.ok, 'test cannot be answered during theory');
+  r = await act(code, p1, { type: 'learnNext' });
+  check(!r.ok, 'cannot advance before the test starts');
+  r = await act(code, p2, { type: 'learnReady' });
+  check(r.ok, 'p2 marks theory as studied');
+  await c1.wait(
+    (s) => s.game && s.game.mode === 'learn' && s.game.phase === 'study' && s.game.learn.status.some((p) => !p.isMe && p.ready),
+    4000,
+    'p2 ready visible to p1'
+  );
+  r = await act(code, p1, { type: 'learnReady' });
+  check(r.ok, 'p1 marks theory as studied');
+  const lt = await c1.wait((s) => s.game && s.game.mode === 'learn' && s.game.phase === 'test', 4000, 'learn test p1');
+  await c2.wait((s) => s.game && s.game.mode === 'learn' && s.game.phase === 'test', 4000, 'learn test p2');
+  check(lt.game.learn.test.total === 2, 'test uses the configured 2 questions');
+  check(
+    lt.game.learn.test.current && lt.game.learn.test.current.q && lt.game.learn.test.current.options.length >= 3,
+    'test question is shown'
+  );
+  check(
+    lt.game.learn.test.current.answer === undefined && lt.game.learn.test.current.explain === undefined,
+    'answer and explanation hidden before answering'
+  );
+  const firstQ = lt.game.learn.test.current;
+  const firstItem = C.lessonTests.A2.find((x) => x.q === firstQ.q);
+  const correctText = firstItem.options[firstItem.answer];
+  const correctOption = firstQ.options.indexOf(correctText);
+  r = await act(code, p1, { type: 'learnAnswer', option: (correctOption + 1) % firstQ.options.length });
+  check(r.ok, 'p1 answers the first test question incorrectly');
+  const fb1 = await c1.wait(
+    (s) => s.game && s.game.mode === 'learn' && s.game.learn.test.feedback,
+    4000,
+    'learn feedback'
+  );
+  check(
+    fb1.game.learn.test.feedback.correct === false &&
+      typeof fb1.game.learn.test.feedback.explain === 'string' &&
+      fb1.game.learn.test.feedback.points === 0,
+    'wrong answer gives an explanation and 0 points'
+  );
+  r = await act(code, p1, { type: 'learnAnswer', option: 0 });
+  check(!r.ok, 'cannot answer again before pressing next');
+  const [finL1, finL2] = await Promise.all([autoLearn(c1), autoLearn(c2)]);
+  check(finL1.game.phase === 'finished' && finL2.game.phase === 'finished', 'learning test finished after both players answer 2 questions');
+  check(
+    finL1.game.scores[p1] === 10 && finL1.game.scores[p2] === 20,
+    'test scores 10/20 (p1 had one wrong answer): ' + JSON.stringify(finL1.game.scores)
+  );
+  check(
+    finL1.game.learn.review.length === 2 &&
+      finL1.game.learn.review.some((x) => x.chosen !== x.correct) &&
+      finL1.game.learn.review.every((x) => typeof x.explain === 'string' && x.explain.length > 0),
+    'p1 gets a test review with explanations'
+  );
+  check(
+    finL2.game.learn.review.length === 2 && finL2.game.learn.review.every((x) => x.chosen === x.correct),
+    'p2 answered all questions correctly'
+  );
   await endGame(code, p2);
-  await c1.wait((s) => s.game === null, 3000, 'pron lobby');
+  await c1.wait((s) => s.game === null, 3000, 'learn lobby');
 
   // --- talk time ---
   console.log('\n[talk]');
@@ -361,22 +471,37 @@ async function main() {
   await c2.wait((s) => s.game && s.game.mode === 'talk' && s.game.phase === 'answering', 4000, 'talk round 1 for p2');
   check(tk1.game.total === 2, 'talk uses the configured 2 rounds');
   check(tk1.game.active === p1, 'talk round 1 belongs to p1');
-  check(tk1.game.prompt && tk1.game.prompt.text && tk1.game.prompt.kind, 'talk prompt is shown');
-  check(tk1.game.prompt.level === 'A2' && tk1.game.minWords === 3, 'p1 gets an A2 prompt with the A2 word limit');
+  check(tk1.game.prompt && tk1.game.prompt.text && tk1.game.prompt.kind && tk1.game.prompt.task, 'talk prompt and task are shown');
+  check(tk1.game.prompt.level === 'A2' && tk1.game.minWords === 6 && tk1.game.minSentences === 1, 'p1 gets an A2 prompt: 6+ words, 1 sentence');
+  check(tk1.game.deadline === null, 'talk has no deadline');
+  await sleep(4300);
+  check(
+    c1.state && c1.state.game && c1.state.game.phase === 'answering' && c1.state.game.answers.length === 0,
+    'talk stays open after the old 4-second fast timer would have expired'
+  );
   check(tk1.game.answers.length === 0, 'talk starts with an empty dialog');
-  r = await act(code, p2, { type: 'talkSubmit', text: 'I like to play games because they are fun.' });
+  r = await act(code, p2, { type: 'talkSubmit', text: 'I think this topic is really interesting because we can share our ideas together. In my opinion, it helps us understand each other better. For example, we often find new solutions when we discuss it calmly.' });
   check(!r.ok, 'p2 cannot answer on p1 turn');
   r = await act(code, p1, { type: 'talkSubmit', text: 'I like' });
-  check(!r.ok, 'too short answer rejected (A2 needs 3 words)');
-  r = await act(code, p1, { type: 'talkSubmit', text: 'I love playing Minecraft with my friend.' });
+  check(!r.ok, 'too short answer rejected (A2 needs 6 words)');
+  r = await act(code, p1, { type: 'talkSubmit', text: 'I love playing Minecraft with my friend every evening.' });
   check(r.ok, 'p1 answer accepted');
   const tk2 = await c2.wait((s) => s.game && s.game.mode === 'talk' && s.game.round === 2 && s.game.phase === 'answering', 4000, 'talk round 2');
   check(tk2.game.active === p2, 'talk round 2 belongs to p2');
-  check(tk2.game.prompt.level === 'B2' && tk2.game.minWords === 5, 'p2 gets a B2 prompt with the B2 word limit');
+  check(tk2.game.prompt.level === 'B2' && tk2.game.minWords === 24 && tk2.game.minSentences === 3, 'p2 gets a B2 prompt: 24+ words, 3 sentences');
+  check(tk2.game.prompt.task.includes('3–4'), 'B2 task asks for a detailed answer');
   check(tk2.game.answers.length === 1 && tk2.game.answers[0].pid === p1 && tk2.game.answers[0].text.includes('Minecraft'), 'p1 answer is kept in the dialog');
   check(tk2.game.answers[0].points === 10, 'p1 got 10 points for the answer: ' + tk2.game.answers[0].points);
-  r = await act(code, p2, { type: 'talkSubmit', text: 'I think gaming is useful, but it should not replace real life.' });
-  check(r.ok, 'p2 answer accepted');
+  r = await act(code, p2, {
+    type: 'talkSubmit',
+    text: 'I think gaming is useful for many people because it teaches teamwork, patience, and problem-solving, but it should never replace real-life communication with friends and family.'
+  });
+  check(!r.ok, 'B2 one-sentence answer rejected even with 26 words');
+  r = await act(code, p2, {
+    type: 'talkSubmit',
+    text: 'I think gaming can teach useful skills such as teamwork and problem-solving. However, it should not replace real-life communication with friends. For example, players learn to plan and cooperate under pressure.'
+  });
+  check(r.ok, 'B2 three-sentence answer accepted');
   const finT = await c1.wait((s) => s.game && s.game.mode === 'talk' && s.game.phase === 'finished', 4000, 'talk finished');
   check(finT.game.answers.length === 2, 'talk finished after 2 rounds with 2 answers');
   check(finT.game.scores[p1] === 10 && finT.game.scores[p2] === 10, 'talk scores 10/10: ' + JSON.stringify(finT.game.scores));
@@ -386,7 +511,7 @@ async function main() {
 
   // --- custom rounds wired into every mode ---
   console.log('\n[custom rounds]');
-  for (const mode of ['quiz', 'word', 'story', 'pron', 'talk']) {
+  for (const mode of ['quiz', 'word', 'story', 'talk', 'learn']) {
     const set = await act(code, p1, { type: 'setRounds', mode, rounds: 2 });
     check(set.ok, `${mode}: rounds set to 2`);
     const start = await act(code, p2, { type: 'startGame', mode });

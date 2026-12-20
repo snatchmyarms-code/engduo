@@ -21,15 +21,17 @@ const TOPICS = [
 ];
 const TOPIC_TITLES = { gaming: 'Игры', movies: 'Фильмы и аниме', music: 'Музыка', general: 'Общие темы' };
 const TOPIC_ICONS = { gaming: '🎮', movies: '🎬', music: '🎵', general: '🌍' };
-const MODE_ICONS = { quiz: '⚡', word: '🕵️', story: '📖', pron: '🎤', talk: '💬' };
-const ROUND_DEFAULTS = { quiz: 8, word: 4, story: 6, pron: 4, talk: 6 };
+const MODE_ICONS = { quiz: '⚡', word: '🕵️', story: '📖', talk: '💬', learn: '📚' };
+const ROUND_DEFAULTS = { quiz: 8, word: 4, story: 6, talk: 6, learn: 8 };
 const ROUND_OPTIONS = Array.from({ length: 20 }, (_, i) => i + 1);
+const ROUND_MAX_BY_MODE = { learn: 12 };
+const modeMaxRounds = (mode) => ROUND_MAX_BY_MODE[mode] || 20;
 const MODE_CARDS = [
   { mode: 'quiz', icon: '⚡', title: 'Викторина', en: 'Quiz Duel', cls: 'violet', desc: 'По очереди отвечаем на вопросы про игры, фильмы и музыку. Вопросы подбираются под уровень каждого.' },
   { mode: 'word', icon: '🕵️', title: 'Объясни и угадай', en: 'Word Duel', cls: 'cyan', desc: 'Один объясняет слово по-английски в чате или голосом, второй угадывает.' },
-  { mode: 'story', icon: '📖', title: 'Цепочка историй', en: 'Story Chain', cls: 'amber', desc: 'Придумываем общую историю по одному предложению. В каждом ходе — обязательное слово.' },
-  { mode: 'talk', icon: '💬', title: 'Разговор', en: 'Talk Time', cls: 'sky', desc: 'Тема и вопрос под твой уровень: ответь текстом или обсуди вслух в Discord. Микрофон не нужен — ответы остаются в диалоге.' },
-  { mode: 'pron', icon: '🎤', title: 'Произношение', en: 'Speak It', cls: 'pink', desc: 'Слушай фразу, повторяй в микрофон и получай оценку.' }
+  { mode: 'story', icon: '📖', title: 'Цепочка историй', en: 'Story Chain', cls: 'amber', desc: 'Придумываем общую историю. A1/A2 пишут простые предложения, B1/B2 — развёрнутые продолжения из двух предложений с обязательным словом.' },
+  { mode: 'talk', icon: '💬', title: 'Разговор', en: 'Talk Time', cls: 'sky', desc: 'Тема и вопрос под твой уровень: A1/A2 — короткий ответ, B1/B2 — развёрнутое мнение с причиной и примером. Без таймера, микрофон не нужен.' },
+  { mode: 'learn', icon: '📚', title: 'Учебная часть', en: 'Grammar Lab', cls: 'emerald', desc: 'Все 12 времён под твой уровень: формулы, частые предложения и объяснения «зачем и почему». В конце — небольшой тест. Без таймера.' }
 ];
 
 const app = {
@@ -45,12 +47,6 @@ const app = {
   chatInit: false,
   chatLastId: null,
   clicked: false,
-  pronStatus: '',
-  lastPronRound: '',
-  pronInterim: '',
-  pronFinal: '',
-  recognizing: false,
-  recognition: null,
   recorder: null,
   recStream: null,
   recTimer: null,
@@ -218,11 +214,6 @@ function enterRoom(code, pid, profile) {
   app.chatInit = false;
   app.chatLastId = null;
   app.clicked = false;
-  app.pronStatus = '';
-  app.lastPronRound = '';
-  app.pronInterim = '';
-  app.pronFinal = '';
-  app.recognizing = false;
   saveIdentity(code, { pid, profile });
   saveLastProfile(profile);
   history.replaceState(null, '', `/?room=${encodeURIComponent(code)}`);
@@ -294,12 +285,6 @@ function resetToLanding() {
     app.es = null;
     try { es.close(); } catch (_) {}
   }
-  if (app.recognition) {
-    const rec = app.recognition;
-    app.recognition = null;
-    app.recognizing = false;
-    try { rec.abort(); } catch (_) {}
-  }
   if (app.recorder) stopRecording();
   if ('speechSynthesis' in window) {
     try { window.speechSynthesis.cancel(); } catch (_) {}
@@ -311,10 +296,6 @@ function resetToLanding() {
   app.chatInit = false;
   app.chatLastId = null;
   app.clicked = false;
-  app.pronStatus = '';
-  app.lastPronRound = '';
-  app.pronInterim = '';
-  app.pronFinal = '';
   try { history.replaceState(null, '', '/'); } catch (_) {}
   $('#screen-room').classList.add('hidden');
   $('#screen-landing').classList.remove('hidden');
@@ -377,12 +358,6 @@ function onState(s) {
   if (!s || s.code !== app.code) return;
   app.state = s;
   app.clockOffset = s.serverTime - Date.now();
-  if (app.recognition && !(s.game && s.game.mode === 'pron' && s.game.phase === 'speaking')) {
-    const rec = app.recognition;
-    app.recognition = null;
-    app.recognizing = false;
-    try { rec.abort(); } catch (_) {}
-  }
   renderPlayers();
   renderStage();
   renderChat();
@@ -489,23 +464,13 @@ function renderStage() {
     host.innerHTML = finishHtml(s);
     return;
   }
-  if (g.mode === 'pron' && g.phase === 'speaking') {
-    const rk = g.round + '|' + (g.phrase?.text || '');
-    if (app.lastPronRound !== rk) {
-      app.lastPronRound = rk;
-      app.pronStatus = '';
-      app.pronInterim = '';
-      app.pronFinal = '';
-      app.recognizing = false;
-    }
-  }
 
   let body = '';
   if (g.mode === 'quiz') body = quizHtml(s, g);
   else if (g.mode === 'word') body = wordHtml(s, g);
   else if (g.mode === 'story') body = storyHtml(s, g);
-  else if (g.mode === 'pron') body = pronHtml(s, g);
   else if (g.mode === 'talk') body = talkHtml(s, g);
+  else if (g.mode === 'learn') body = learnHtml(s, g);
   host.innerHTML = gameHeadHtml(g) + body;
 
   if (g.mode === 'story') {
@@ -540,7 +505,7 @@ function lobbyHtml(s) {
     return `<div class="card wait-card">
       <div class="big-emoji">${waiting ? '📡' : '🕹️'}</div>
       <h2>${waiting ? `Ждём ${esc(other?.name || 'друга')}…` : 'Комната готова — зови друга!'}</h2>
-      <p class="muted">${waiting ? 'Друг сейчас не в сети. Пусть откроет ссылку ещё раз — и игры станут доступны.' : 'Отправь другу ссылку или код комнаты. Как только он подключится, откроются пять мини-игр.'}</p>
+      <p class="muted">${waiting ? 'Друг сейчас не в сети. Пусть откроет ссылку ещё раз — и режимы станут доступны.' : 'Отправь другу ссылку или код комнаты. Как только он подключится, откроются пять режимов: четыре игры и учебная часть.'}</p>
       <div class="invite-row">
         <code class="invite-link">${esc(link)}</code>
         <button type="button" class="btn btn-primary" data-action="copy-link">📋 Скопировать ссылку</button>
@@ -550,20 +515,22 @@ function lobbyHtml(s) {
     </div>`;
   }
   return `${profileMiniHtml(me)}
-    <div class="section-title">Выбери игру <span class="muted-small">вдвоём · вопросы под уровень каждого · число раундов можно менять</span></div>
+    <div class="section-title">Выбери игру или учебную часть <span class="muted-small">вдвоём · задания под уровень каждого · число раундов можно менять</span></div>
     <div class="modes-grid">${MODE_CARDS.map((m) => {
       const current = s.settings && Number.isInteger(s.settings[m.mode]) ? s.settings[m.mode] : ROUND_DEFAULTS[m.mode];
+      const max = modeMaxRounds(m.mode);
+      const isLearn = m.mode === 'learn';
       return `<div class="mode-card ${m.cls}">
         <div class="mode-ico">${m.icon}</div>
         <div class="mode-title">${m.title}</div>
         <div class="mode-en">${m.en}</div>
         <p class="mode-desc">${m.desc}</p>
         <div class="mode-foot">
-          <button type="button" class="btn btn-primary mode-btn" data-action="start" data-mode="${m.mode}">Играть ➤</button>
-          <label class="rounds-setup" title="Сколько раундов играть — настройку видят оба игрока">
-            <span>Раундов</span>
-            <select class="input select-sm" data-rounds-mode="${m.mode}" aria-label="Количество раундов в игре «${m.title}»">
-              ${ROUND_OPTIONS.map((n) => `<option value="${n}" ${n === current ? 'selected' : ''}>${n}</option>`).join('')}
+          <button type="button" class="btn btn-primary mode-btn" data-action="start" data-mode="${m.mode}">${isLearn ? 'Учиться ➤' : 'Играть ➤'}</button>
+          <label class="rounds-setup" title="${isLearn ? 'Сколько вопросов будет в тесте — настройку видят оба игрока' : 'Сколько раундов играть — настройку видят оба игрока'}">
+            <span>${isLearn ? 'Вопросов' : 'Раундов'}</span>
+            <select class="input select-sm" data-rounds-mode="${m.mode}" aria-label="${isLearn ? 'Количество вопросов теста' : `Количество раундов в игре «${m.title}»`}">
+              ${ROUND_OPTIONS.filter((n) => n <= max).map((n) => `<option value="${n}" ${n === current ? 'selected' : ''}>${n}</option>`).join('')}
             </select>
           </label>
         </div>
@@ -596,27 +563,52 @@ function timerTotal(g) {
   if (g.mode === 'quiz') return g.phase === 'reveal' ? 3500 : 20000;
   if (g.mode === 'word') return g.phase === 'reveal' ? 3000 : 75000;
   if (g.mode === 'story') return 90000;
-  if (g.mode === 'talk') return 90000;
-  if (g.mode === 'pron') return g.phase === 'result' ? (g.lastResult && g.lastResult.timedOut ? 8000 : 20000) : 60000;
-  return 1000;
+  return 0;
 }
 
 function gameHeadHtml(g) {
+  if (g.mode === 'learn') {
+    const t = g.learn && g.learn.test ? g.learn.test : { index: 0, total: g.total, finished: false };
+    const studying = g.phase === 'study';
+    const dots = studying
+      ? ''
+      : Array.from({ length: g.total }, (_, i) => {
+          const cls = i < t.index ? 'done' : i === t.index && !t.finished ? 'now' : '';
+          return `<span class="dot ${cls}"></span>`;
+        }).join('');
+    const label = studying
+      ? 'Теория · все 12 времён'
+      : t.finished
+        ? 'Ты завершил(а) тест — ждём партнёра'
+        : `Тест: вопрос ${Math.min(t.index + 1, t.total)} / ${t.total}`;
+    return `<div class="game-head">
+      <div class="game-head-left">
+        <span class="mode-chip learn">📚 ${esc(g.title)}</span>
+        <span class="round-label">${label}</span>
+        <span class="dots">${dots}</span>
+      </div>
+      <div class="no-timer">📚 Без таймера — учись и отвечай в своём темпе</div>
+    </div>`;
+  }
+
   const dots = Array.from({ length: g.total }, (_, i) => {
     const cls = i < g.round - 1 ? 'done' : i === g.round - 1 ? 'now' : '';
     return `<span class="dot ${cls}"></span>`;
   }).join('');
   const total = timerTotal(g);
+  const timer = g.deadline
+    ? `<div class="timer" data-deadline="${g.deadline}" data-total="${total}" data-phase="${esc(g.phase)}">
+        <div class="timer-bar"><div class="timer-fill"></div></div>
+        <span class="timer-text"></span>
+      </div>`
+    : `<div class="no-timer">${g.mode === 'talk' ? '💬 Без таймера — общайтесь в Discord в удобном темпе' : 'Без таймера'}</div>`;
   return `<div class="game-head">
     <div class="game-head-left">
       <span class="mode-chip ${g.mode}">${MODE_ICONS[g.mode] || ''} ${esc(g.title)}</span>
       <span class="round-label">Раунд ${g.round} / ${g.total}</span>
       <span class="dots">${dots}</span>
     </div>
-    <div class="timer" data-deadline="${g.deadline || 0}" data-total="${total}" data-phase="${esc(g.phase)}">
-      <div class="timer-bar"><div class="timer-fill"></div></div>
-      <span class="timer-text"></span>
-    </div>
+    ${timer}
   </div>`;
 }
 
@@ -745,15 +737,23 @@ function storyHtml(s, g) {
   const prompt = g.prompt;
   const linesHtml = g.lines.length
     ? storyLinesHtml(s, g.lines, true)
-    : `<div class="story-empty muted">История пока пустая — первый игрок начинает с одного предложения.</div>`;
+    : `<div class="story-empty muted">История пока пустая — первый игрок начинает первым предложением.</div>`;
+  const minWords = g.minWords || 3;
+  const minSentences = g.minSentences || 1;
+  const bonusWords = g.bonusWords || 0;
+  const level = prompt.level || active?.level || '';
 
   let writerArea;
   if (isActive) {
+    const placeholder = minSentences > 1
+      ? `Напиши продолжение (минимум ${minSentences} предложения) на английском…`
+      : 'Напиши продолжение истории одним предложением на английском…';
     writerArea = `<form id="story-form" class="story-form" autocomplete="off">
-      <textarea id="story-input" class="input textarea" rows="2" maxlength="400" placeholder="Напиши продолжение истории одним предложением на английском…"></textarea>
+      <textarea id="story-input" class="input textarea" rows="2" maxlength="500" placeholder="${placeholder}"></textarea>
       <div class="story-form-row">
         <span class="hint-word">Обязательное слово: <b>${esc(g.requiredWord)}</b></span>
-        <button type="submit" class="btn btn-primary">Добавить предложение ➤</button>
+        <span class="muted-small">Минимум ${minWords} ${wordsRu(minWords)}${minSentences > 1 ? ` · ${minSentences} ${sentencesRu(minSentences)}` : ''}${bonusWords ? ` · +2 за ${bonusWords}+ ${wordsRu(bonusWords)}` : ''}</span>
+        <button type="submit" class="btn btn-primary">Добавить ➤</button>
       </div>
       <div id="story-error" class="form-error hidden"></div>
     </form>`;
@@ -763,7 +763,11 @@ function storyHtml(s, g) {
 
   return `<div class="game-card card story-card">
     <div class="story-prompt">
-      <div class="topic-chip">${TOPIC_ICONS[prompt.topic] || '🌍'} ${TOPIC_TITLES[prompt.topic] || prompt.topic}</div>
+      <div class="q-meta">
+        <span class="topic-chip">${TOPIC_ICONS[prompt.topic] || '🌍'} ${TOPIC_TITLES[prompt.topic] || prompt.topic}</span>
+        ${level ? `<span class="level-chip">сюжет уровня ${esc(level)}</span>` : ''}
+        ${active ? `<span class="kind-chip">сейчас пишет ${esc(active.name)} · ${esc(active.level)}</span>` : ''}
+      </div>
       <p class="prompt-text">${esc(prompt.text)}</p>
       ${prompt.ru ? `<p class="prompt-ru">${esc(prompt.ru)}</p>` : ''}
     </div>
@@ -772,103 +776,180 @@ function storyHtml(s, g) {
   </div>`;
 }
 
-/* ---------- pronunciation ---------- */
+/* ---------- learning section ---------- */
 
-function tokenizeLocal(t) {
-  return String(t || '').toLowerCase().replace(/[^a-z0-9']+/g, ' ').trim().split(/\s+/).filter(Boolean);
-}
-
-function wordDiffHtml(target, transcript) {
-  const t = tokenizeLocal(target);
-  const s = tokenizeLocal(transcript);
-  const n = t.length;
-  const m = s.length;
-  const dp = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
-  for (let i = 1; i <= n; i++) {
-    for (let j = 1; j <= m; j++) {
-      dp[i][j] = t[i - 1] === s[j - 1] ? dp[i - 1][j - 1] + 1 : Math.max(dp[i - 1][j], dp[i][j - 1]);
-    }
-  }
-  const tMatch = new Array(n).fill(false);
-  const sMatch = new Array(m).fill(false);
-  let i = n;
-  let j = m;
-  while (i > 0 && j > 0) {
-    if (t[i - 1] === s[j - 1]) {
-      tMatch[i - 1] = true;
-      sMatch[j - 1] = true;
-      i--;
-      j--;
-    } else if (dp[i - 1][j] >= dp[i][j - 1]) {
-      i--;
-    } else {
-      j--;
-    }
-  }
-  const targetRow = `<div class="diff-row"><span class="diff-tag">Нужно:</span>${t.map((w, k) => `<span class="w ${tMatch[k] ? 'ok' : 'miss'}">${esc(w)}</span>`).join('')}</div>`;
-  const saidRow = s.length
-    ? `<div class="diff-row"><span class="diff-tag">Сказано:</span>${s.map((w, k) => `<span class="w ${sMatch[k] ? 'ok' : 'extra'}">${esc(w)}</span>`).join('')}</div>`
-    : '';
-  return targetRow + saidRow;
-}
-
-function pronHtml(s, g) {
-  const me = meOf(s);
-  const active = s.players.find((p) => p.id === g.active);
-  const isActive = g.active === me.id;
-
-  if (g.phase === 'result') {
-    const r = g.lastResult || {};
-    const score = r.score ?? 0;
-    const ringColor = score >= 80 ? 'var(--green)' : score >= 50 ? 'var(--amber)' : 'var(--red)';
-    return `<div class="game-card card pron-card">
-      <div class="q-meta">
-        <span class="topic-chip">${TOPIC_ICONS[g.phrase.topic] || '🌍'} ${TOPIC_TITLES[g.phrase.topic] || ''}</span>
-        <span class="level-chip">уровень ${esc(g.phrase.level || '')}</span>
-      </div>
-      <div class="pron-result-head">
-        <div class="score-ring" style="--score:${score};--ring:${ringColor}"><span>${score}</span><small>/ 100</small></div>
-        <div>
-          <div class="pron-said-label">${esc(r.name || 'Игрок')} сказал(а):</div>
-          <div class="pron-said">${r.transcript ? `“${esc(r.transcript)}”` : r.timedOut ? '— время вышло —' : '—'}</div>
-          <div class="points-line">+${r.points || 0} очков</div>
+function learnExamplesHtml(examples) {
+  return (examples || [])
+    .map(
+      (ex) => `<div class="tense-example">
+        <div class="ex-line">
+          <span class="ex-en">${esc(ex.en)}</span>
+          <button type="button" class="btn-listen-mini" data-action="listen" data-text="${esc(ex.en)}" title="Послушать пример" aria-label="Послушать пример">🔊</button>
         </div>
+        <div class="ex-ru">${esc(ex.ru)}</div>
+      </div>`
+    )
+    .join('');
+}
+
+function learnStudyHtml(s, g) {
+  const l = g.lesson || {};
+  const level = g.lessonLevel || '';
+  const learn = g.learn || {};
+  const partner = (learn.status || []).find((p) => !p.isMe);
+  const ready = !!learn.ready;
+  const tenses = (l.tenses || [])
+    .map(
+      (t, i) => `<article class="tense-card">
+        <div class="tense-head">
+          <span class="tense-num">${i + 1}</span>
+          <div class="tense-title-wrap">
+            <div class="tense-name">${esc(t.name)}</div>
+            <div class="tense-ru">${esc(t.ru)}</div>
+          </div>
+        </div>
+        <div class="tense-formula">${esc(t.formula)}</div>
+        <p class="tense-why"><b>Зачем:</b> ${esc(t.why)}</p>
+        <div class="tense-examples">${learnExamplesHtml(t.examples)}</div>
+        ${t.tip ? `<div class="tense-tip">💡 ${esc(t.tip)}</div>` : ''}
+      </article>`
+    )
+    .join('');
+
+  let readyArea;
+  if (ready) {
+    readyArea = `<div class="turn-banner good">✅ Ты отметил(а), что изучил(а) теорию. ${
+      partner && partner.ready
+        ? 'Партнёр тоже готов — начинаем тест…'
+        : `Ждём ${esc(partner?.name || 'партнёра')}: он(а) ещё читает. Ты можешь продолжать повторять.`
+    }</div>`;
+  } else {
+    readyArea = `<div class="turn-banner mine">📖 Прочитай все 12 времён, затем нажми кнопку — откроется небольшой тест из ${g.total} ${wordsRu(g.total)}. Таймера нет.${
+      partner && partner.ready ? ` ${esc(partner.name)} уже готов(а) к тесту и ждёт тебя.` : ''
+    }</div>
+    <button type="button" class="btn btn-primary btn-lg" data-action="learnReady">✅ Я изучил(а) — к тесту</button>`;
+  }
+
+  return `<div class="game-card card learn-card">
+    <div class="q-meta">
+      <span class="topic-chip">📚 Учебная часть</span>
+      <span class="level-chip">уровень ${esc(level)}</span>
+      <span class="kind-chip">без таймера</span>
+    </div>
+    <h2 class="learn-title">${esc(l.title || 'Все времена английского')}</h2>
+    <p class="learn-intro">${esc(l.intro || '')}</p>
+    ${l.legend ? `<div class="learn-legend">${esc(l.legend)}</div>` : ''}
+    <div class="tense-grid">${tenses}</div>
+    <div class="learn-ready">${readyArea}</div>
+  </div>`;
+}
+
+function learnTestHtml(s, g) {
+  const learn = g.learn || {};
+  const t = learn.test || {};
+  const partner = (learn.status || []).find((p) => !p.isMe);
+  const total = t.total || g.total;
+  const level = g.lessonLevel || '';
+  const partnerText = partner
+    ? `${esc(partner.name)}: ${partner.done ? 'тест завершён' : `вопрос ${Math.min((partner.progress || 0) + 1, total)} из ${total}`} · ${partner.score || 0} очков`
+    : '';
+
+  if (t.finished) {
+    return `<div class="game-card card learn-card">
+      <div class="q-meta">
+        <span class="topic-chip">📝 Тест по временам</span>
+        <span class="level-chip">уровень ${esc(level)}</span>
+        <span class="kind-chip">без таймера</span>
       </div>
-      <div class="diff-block">
-        <div class="diff-label">Сравнение по словам:</div>
-        ${wordDiffHtml(r.target || g.phrase.text, r.transcript || '')}
-      </div>
-      <div class="btn-row center">
-        ${isActive
-          ? `<button type="button" class="btn btn-primary" data-action="pronNext">Дальше ➤</button>`
-          : `<span class="muted-small">Дальше перейдёт ${esc(active?.name || 'друг')} (или раунд сменится автоматически)…</span>`}
-      </div>
+      <div class="turn-banner good">✅ Ты ответил(а) на все вопросы. Твой результат: <b>${t.score || 0}</b> из ${total * 10} очков. Разбор ответов появится после финиша.</div>
+      <div class="turn-banner">⏳ Ждём ${esc(partner?.name || 'партнёра')}: ${
+        partner && partner.done ? 'партнёр тоже закончил…' : 'он(а) ещё отвечает'
+      }</div>
+      <div class="muted-small">${partnerText}</div>
     </div>`;
   }
 
-  const supported = !!(window.SpeechRecognition || window.webkitSpeechRecognition);
-  return `<div class="game-card card pron-card">
+  const q = t.current;
+  const fb = t.feedback;
+  if (!q) {
+    return `<div class="game-card card learn-card">
+      <div class="turn-banner">Загружаем вопрос…</div>
+    </div>`;
+  }
+
+  const options = (q.options || [])
+    .map((opt, i) => {
+      let cls = '';
+      if (fb) {
+        if (i === fb.answer) cls = 'correct';
+        else if (i === fb.chosen) cls = 'wrong';
+        else cls = 'dim';
+      }
+      return `<button type="button" class="option ${cls}" data-action="learnAnswer" data-option="${i}" ${fb ? 'disabled' : ''}>
+        <span class="opt-letter">${'ABCD'[i] || i + 1}</span><span>${esc(opt)}</span>
+      </button>`;
+    })
+    .join('');
+
+  const status = fb
+    ? fb.correct
+      ? `<div class="turn-banner good">✅ Верно! +${fb.points || 0} очков</div>`
+      : `<div class="turn-banner bad">❌ Неверно. Правильный ответ: <b>${esc(q.options[fb.answer])}</b></div>`
+    : `<div class="turn-banner mine">🎯 Выбери один вариант ответа. Таймера нет — думай спокойно.</div>`;
+
+  const next = fb
+    ? `<div class="btn-row">
+        <button type="button" class="btn btn-primary" data-action="learnNext">${
+          (t.index || 0) + 1 >= total ? 'Завершить тест ➤' : 'Следующий вопрос ➤'
+        }</button>
+        <span class="muted-small">Твой счёт: ${t.score || 0} из ${total * 10}</span>
+      </div>`
+    : '';
+
+  return `<div class="game-card card learn-card">
     <div class="q-meta">
-      <span class="topic-chip">${TOPIC_ICONS[g.phrase.topic] || '🌍'} ${TOPIC_TITLES[g.phrase.topic] || ''}</span>
-      <span class="level-chip">уровень ${esc(g.phrase.level || '')}</span>
+      <span class="topic-chip">📝 Тест по временам</span>
+      <span class="level-chip">уровень ${esc(level)}</span>
+      <span class="kind-chip">без таймера</span>
     </div>
-    <div class="phrase-box">
-      <div class="phrase-en">${esc(g.phrase.text)}</div>
-      ${g.phrase.ru ? `<div class="phrase-ru">${esc(g.phrase.ru)}</div>` : ''}
+    <div class="learn-test-top">
+      <span class="round-label">Вопрос ${Math.min((t.index || 0) + 1, total)} / ${total}</span>
+      <span class="muted-small">Твой счёт: ${t.score || 0}</span>
     </div>
-    <div class="pron-controls">
-      <button type="button" class="btn btn-secondary btn-lg" data-action="listen" data-text="${esc(g.phrase.text)}">🔊 Послушать</button>
-      ${isActive
-        ? `<button type="button" class="btn btn-primary btn-lg ${app.recognizing ? 'recording' : ''}" data-action="speak" ${app.recognizing ? 'disabled' : ''}>${app.recognizing ? '🎙 Слушаю…' : '🎤 Сказать'}</button>`
-        : ''}
-    </div>
-    ${isActive
-      ? (supported
-          ? `<div class="recognize-hint">Нажми «Сказать» и повтори фразу вслух. Браузер распознает речь и оценит совпадение слов.</div>`
-          : `<div class="recognize-hint warn">В этом браузере нет распознавания речи. Открой сайт в Chrome или Edge, а пока потренируйся: запиши голосовое в чат 🎤.</div>`)
-      : `<div class="turn-banner">⏳ Сейчас говорит <b>${esc(active?.name || 'друг')}</b>… Можешь послушать фразу и помочь.</div>`}
-    ${isActive ? `<div id="live-transcript" class="live-transcript ${app.recognizing ? '' : 'hidden'}">${esc(app.pronInterim || '…')}</div>` : ''}
-    <div id="pron-status" class="form-error ${app.pronStatus ? '' : 'hidden'}">${esc(app.pronStatus || '')}</div>
+    <h2 class="q-text">${esc(q.q)}</h2>
+    <div class="options">${options}</div>
+    ${fb ? `<div class="explain">💡 ${esc(fb.explain || '')}</div>` : ''}
+    ${status}
+    ${next}
+    ${partnerText ? `<div class="muted-small">${partnerText}</div>` : ''}
+  </div>`;
+}
+
+function learnHtml(s, g) {
+  return g.phase === 'study' ? learnStudyHtml(s, g) : learnTestHtml(s, g);
+}
+
+function learnReviewHtml(g) {
+  const review = (g.learn && g.learn.review) || [];
+  if (!review.length) return '';
+  const items = review
+    .map((r, i) => {
+      const ok = r.chosen === r.correct;
+      const chosen = r.chosen == null || !r.options ? '— нет ответа —' : r.options[r.chosen];
+      return `<div class="review-item ${ok ? 'ok' : 'bad'}">
+        <div class="review-q"><span class="review-mark">${ok ? '✅' : '❌'}</span><b>${i + 1}.</b> ${esc(r.q)}</div>
+        <div class="review-answer">${
+          ok
+            ? `Твой ответ верный: <b>${esc(chosen)}</b>`
+            : `Твой ответ: ${esc(chosen)}<br>Правильный ответ: <b>${esc(r.options ? r.options[r.correct] : '')}</b>`
+        }</div>
+        <div class="review-explain">${esc(r.explain || '')}</div>
+      </div>`;
+    })
+    .join('');
+  return `<div class="learn-review">
+    <div class="review-title">📋 Разбор теста</div>
+    ${items}
   </div>`;
 }
 
@@ -880,6 +961,14 @@ function wordsRu(n) {
   if (m10 === 1 && m100 !== 11) return 'слово';
   if (m10 >= 2 && m10 <= 4 && !(m100 >= 12 && m100 <= 14)) return 'слова';
   return 'слов';
+}
+
+function sentencesRu(n) {
+  const m10 = n % 10;
+  const m100 = n % 100;
+  if (m10 === 1 && m100 !== 11) return 'предложение';
+  if (m10 >= 2 && m10 <= 4 && !(m100 >= 12 && m100 <= 14)) return 'предложения';
+  return 'предложений';
 }
 
 function talkAnswersHtml(s, answers) {
@@ -913,19 +1002,26 @@ function talkHtml(s, g) {
   const hints = (prompt.hints || []).length
     ? `<div class="hint-words"><span class="muted-small">Полезные слова:</span>${prompt.hints.map((h) => `<span class="hint-chip">${esc(h)}</span>`).join('')}</div>`
     : '';
-  const minWords = g.minWords || 3;
+  const minWords = g.minWords || 6;
   const bonusWords = g.bonusWords || 0;
-  const rule = `Минимум ${minWords} ${wordsRu(minWords)}` + (bonusWords ? ` · ${bonusWords}+ ${wordsRu(bonusWords)} — бонус +2` : '');
+  const minSentences = g.minSentences || 1;
+  const rule =
+    `Минимум ${minWords} ${wordsRu(minWords)} · ${minSentences} ${sentencesRu(minSentences)}` +
+    (bonusWords ? ` · ${bonusWords}+ ${wordsRu(bonusWords)} — бонус +2` : '');
+  const placeholder =
+    minSentences > 1
+      ? `Напиши ответ (минимум ${minSentences} предложения, разделяй их точками)…`
+      : 'Напиши ответ на английском…';
 
   let writerArea;
   if (isActive) {
     writerArea = `<form id="talk-form" class="story-form" autocomplete="off">
-      <textarea id="talk-input" class="input textarea" rows="3" maxlength="600" placeholder="Напиши ответ на английском…"></textarea>
+      <textarea id="talk-input" class="input textarea" rows="3" maxlength="800" placeholder="${placeholder}"></textarea>
       <div class="story-form-row">
         <span class="hint-word">${rule}</span>
         <button type="submit" class="btn btn-primary">Ответить ➤</button>
       </div>
-      <div class="muted-small talk-tip">💬 Можно проговорить ответ вслух в Discord, а сюда написать текстом — микрофон не нужен.</div>
+      <div class="muted-small talk-tip">💬 Таймера нет. Можно проговорить ответ вслух в Discord, а сюда написать текстом — микрофон не нужен.</div>
       <div id="talk-error" class="form-error hidden"></div>
     </form>`;
   } else {
@@ -941,6 +1037,7 @@ function talkHtml(s, g) {
       </div>
       <p class="prompt-text">${esc(prompt.text || '')}</p>
       ${prompt.ru ? `<p class="prompt-ru">${esc(prompt.ru)}</p>` : ''}
+      ${prompt.task ? `<p class="prompt-task">🎯 ${esc(prompt.task)}</p>` : ''}
       <div class="prompt-actions">
         <button type="button" class="btn btn-small btn-secondary" data-action="listen" data-text="${esc(prompt.text || '')}">🔊 Послушать</button>
       </div>
@@ -971,14 +1068,17 @@ function finishHtml(s) {
   if (g.mode === 'talk' && g.answers && g.answers.length) {
     extra = `<div class="final-story talk-final">${talkAnswersHtml(s, g.answers)}</div>`;
   }
+  if (g.mode === 'learn') {
+    extra = learnReviewHtml(g);
+  }
   return `<div class="game-card card finish-card">
     <div class="finish-emoji">${winner ? '🏆' : '🤝'}</div>
     <h2>${heading}</h2>
-    <p class="muted">Игра «${esc(g.title)}» завершена</p>
+    <p class="muted">${g.mode === 'learn' ? 'Учебная часть и тест завершены' : `Игра «${esc(g.title)}» завершена`}</p>
     <div class="finish-rows">${rows}</div>
     ${extra}
     <div class="btn-row center">
-      <button type="button" class="btn btn-primary" data-action="rematch" data-mode="${g.mode}">🔁 Сыграть ещё</button>
+      <button type="button" class="btn btn-primary" data-action="rematch" data-mode="${g.mode}">${g.mode === 'learn' ? '🔁 Пройти ещё раз' : '🔁 Сыграть ещё'}</button>
       <button type="button" class="btn btn-ghost" data-action="endGame">← В лобби</button>
     </div>
   </div>`;
@@ -1127,18 +1227,38 @@ async function onStageClick(e) {
     return;
   }
 
-  if (action === 'speak') {
-    startSpeak();
+  if (action === 'learnReady') {
+    btn.disabled = true;
+    const res = await sendAction({ type: 'learnReady' });
+    if (!res.ok) {
+      btn.disabled = false;
+      toast(res.error || 'Не удалось перейти к тесту.');
+    }
     return;
   }
 
-  if (action === 'pronNext') {
+  if (action === 'learnAnswer') {
+    if (app.clicked) return;
+    app.clicked = true;
+    $$('.option', $('#stage-content')).forEach((x) => { x.disabled = true; });
+    const res = await sendAction({ type: 'learnAnswer', option: Number(btn.dataset.option) });
+    if (!res.ok) {
+      app.clicked = false;
+      toast(res.error || 'Не удалось ответить.');
+      app.stageKey = '';
+      renderStage();
+    }
+    return;
+  }
+
+  if (action === 'learnNext') {
     btn.disabled = true;
-    const res = await sendAction({ type: 'pronNext' });
+    const res = await sendAction({ type: 'learnNext' });
     if (!res.ok) {
       btn.disabled = false;
-      toast(res.error || 'Не удалось перейти дальше.');
+      toast(res.error || 'Не удалось перейти к следующему вопросу.');
     }
+    return;
   }
 }
 
@@ -1347,7 +1467,7 @@ function stopRecording() {
 }
 
 /* ============================================================
-   Text-to-speech & speech recognition
+   Text-to-speech (examples, talk prompts)
    ============================================================ */
 
 function speak(text) {
@@ -1374,110 +1494,6 @@ function speak(text) {
 }
 if ('speechSynthesis' in window && typeof window.speechSynthesis.onvoiceschanged !== 'undefined') {
   window.speechSynthesis.onvoiceschanged = () => { /* warm up voices */ };
-}
-
-function setPronStatus(msg) {
-  app.pronStatus = msg || '';
-  const el = $('#pron-status');
-  if (el) {
-    el.textContent = app.pronStatus;
-    el.classList.toggle('hidden', !app.pronStatus);
-  }
-}
-
-function setPronUI(on) {
-  const btn = document.querySelector('[data-action="speak"]');
-  if (btn) {
-    btn.disabled = !!on;
-    btn.classList.toggle('recording', !!on);
-    btn.textContent = on ? '🎙 Слушаю…' : '🎤 Сказать';
-  }
-  const live = $('#live-transcript');
-  if (live) {
-    live.classList.toggle('hidden', !on);
-    if (on) live.textContent = app.pronInterim || '…';
-  }
-}
-
-async function submitPron(text) {
-  const res = await sendAction({ type: 'pronSubmit', transcript: text });
-  if (!res.ok) setPronStatus(res.error || 'Не удалось отправить результат. Попробуй ещё раз.');
-}
-
-function startSpeak() {
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SR) {
-    setPronStatus('Этот браузер не умеет распознавать речь. Открой сайт в Chrome или Edge.');
-    return;
-  }
-  if (app.recognizing) return;
-  let rec;
-  try {
-    rec = new SR();
-  } catch (_) {
-    setPronStatus('Не удалось запустить распознавание. Попробуй ещё раз.');
-    return;
-  }
-  rec.lang = 'en-US';
-  rec.interimResults = true;
-  rec.maxAlternatives = 1;
-  rec.continuous = false;
-  app.recognition = rec;
-  app.recognizing = true;
-  app.pronFinal = '';
-  app.pronInterim = '';
-  setPronStatus('');
-  setPronUI(true);
-
-  rec.onresult = (ev) => {
-    let interim = '';
-    let finalText = '';
-    for (let i = ev.resultIndex; i < ev.results.length; i++) {
-      const tr = ev.results[i][0].transcript;
-      if (ev.results[i].isFinal) finalText += tr;
-      else interim += tr;
-    }
-    if (finalText) app.pronFinal = (app.pronFinal + ' ' + finalText).trim();
-    app.pronInterim = (app.pronFinal + ' ' + interim).trim();
-    const live = $('#live-transcript');
-    if (live) live.textContent = app.pronInterim || '…';
-  };
-
-  rec.onerror = (ev) => {
-    if (app.recognition !== rec) return;
-    app.recognition = null;
-    app.recognizing = false;
-    setPronUI(false);
-    const map = {
-      'not-allowed': 'Нет доступа к микрофону. Разреши его в настройках браузера.',
-      'service-not-allowed': 'Браузер запретил распознавание речи.',
-      'no-speech': 'Ничего не расслышал — попробуй сказать ещё раз.',
-      network: 'Распознавание недоступно в этой сети. Попробуй Chrome/Edge или запиши голосовое в чат.',
-      'audio-capture': 'Не найден микрофон.',
-      aborted: ''
-    };
-    const msg = map[ev.error] !== undefined ? map[ev.error] : 'Не удалось распознать речь (' + ev.error + '). Попробуй ещё раз.';
-    if (msg) setPronStatus(msg);
-  };
-
-  rec.onend = () => {
-    if (app.recognition !== rec) return;
-    app.recognition = null;
-    app.recognizing = false;
-    setPronUI(false);
-    const text = (app.pronFinal || app.pronInterim || '').trim();
-    if (text) submitPron(text);
-    else setPronStatus('Ничего не расслышал — попробуй сказать ещё раз.');
-  };
-
-  try {
-    rec.start();
-  } catch (_) {
-    app.recognition = null;
-    app.recognizing = false;
-    setPronUI(false);
-    setPronStatus('Не удалось запустить распознавание. Попробуй ещё раз.');
-  }
 }
 
 /* ============================================================

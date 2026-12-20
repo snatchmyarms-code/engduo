@@ -1,5 +1,8 @@
 // EngDuo content library. Levels: A1/A2 -> "A2", B1/B2 -> "B2".
 // Topics: gaming, movies, music, general.
+// Learning content (all 12 tenses for each exact level) lives in lessons.js.
+
+const { lessons, lessonTests } = require('./lessons.js');
 
 const quizzes = {
   A2: [
@@ -141,49 +144,37 @@ const words = {
   ]
 };
 
-const stories = [
-  { topic: 'gaming', text: 'You find a secret level in your favourite game that nobody has ever seen before.', ru: 'Ты находишь в любимой игре секретный уровень, о котором никто раньше не слышал.' },
-  { topic: 'gaming', text: 'Your character suddenly becomes self-aware and starts talking to you.', ru: 'Твой персонаж внезапно осознаёт себя и начинает с тобой разговаривать.' },
-  { topic: 'gaming', text: 'You and your friend get trapped inside an online game for one night.', ru: 'Вы с другом застреваете внутри онлайн-игры на одну ночь.' },
-  { topic: 'movies', text: 'You wake up inside your favourite movie, and the plot has changed.', ru: 'Ты просыпаешься внутри любимого фильма, но сюжет изменился.' },
-  { topic: 'movies', text: 'A famous director asks you to write the ending for a new blockbuster.', ru: 'Известный режиссёр просит тебя написать концовку нового блокбастера.' },
-  { topic: 'movies', text: 'You discover that your quiet neighbour is actually a retired movie villain.', ru: 'Ты узнаёшь, что твой тихий сосед — на самом деле злодей из фильмов на пенсии.' },
-  { topic: 'music', text: 'You find an old cassette tape that plays a song nobody has heard for 50 years.', ru: 'Ты находишь старую кассету с песней, которую никто не слышал 50 лет.' },
-  { topic: 'music', text: 'Your favourite band asks you to play one song with them on stage tonight.', ru: 'Любимая группа просит тебя сыграть с ними одну песню на сцене сегодня вечером.' },
-  { topic: 'music', text: 'Every time you hear a certain melody, something strange happens.', ru: 'Каждый раз, когда ты слышишь одну мелодию, происходит что-то странное.' },
-  { topic: 'general', text: 'The door at the end of the corridor was not there yesterday.', ru: 'Двери в конце коридора вчера ещё не было.' },
-  { topic: 'general', text: 'You receive a letter from your future self with one warning.', ru: 'Ты получаешь письмо от самого себя из будущего с одним предупреждением.' },
-  { topic: 'general', text: 'Your phone starts sending messages before you type them.', ru: 'Твой телефон начинает отправлять сообщения ещё до того, как ты их напечатал.' }
-];
-
-const phrases = {
+// Story prompts are level-specific. A2 uses simple "what if" situations with
+// one-sentence turns; B2 uses dilemmas that ask for consequences, motives and
+// two-sentence continuations. The room picks the bank of its strongest player.
+const stories = {
   A2: [
-    { topic: 'gaming', text: 'I love playing video games with my friends.', ru: 'Я люблю играть в видеоигры с друзьями.' },
-    { topic: 'gaming', text: "Let's play one more round before dinner.", ru: 'Давай сыграем ещё один раунд перед ужином.' },
-    { topic: 'gaming', text: 'This game is harder than it looks.', ru: 'Эта игра сложнее, чем кажется.' },
-    { topic: 'movies', text: 'My favourite movie is about a hero who saves the world.', ru: 'Мой любимый фильм — про героя, который спасает мир.' },
-    { topic: 'movies', text: 'The ending was so unexpected!', ru: 'Концовка была такой неожиданной!' },
-    { topic: 'movies', text: "Let's watch a funny cartoon tonight.", ru: 'Давай сегодня вечером посмотрим смешной мультфильм.' },
-    { topic: 'music', text: 'I listen to music every morning.', ru: 'Я слушаю музыку каждое утро.' },
-    { topic: 'music', text: 'This song always makes me feel happy.', ru: 'Эта песня всегда поднимает мне настроение.' },
-    { topic: 'music', text: 'Can you turn the volume down, please?', ru: 'Можешь сделать звук потише, пожалуйста?' },
-    { topic: 'general', text: 'Could you say that again, please?', ru: 'Повтори, пожалуйста, ещё раз.' },
-    { topic: 'general', text: "I'm still learning English, but I practice every day.", ru: 'Я всё ещё учу английский, но практикуюсь каждый день.' },
-    { topic: 'general', text: 'Hello! How was your day?', ru: 'Привет! Как прошёл твой день?' }
+    { topic: 'gaming', text: 'You find a secret level in your favourite game that nobody has ever seen before.', ru: 'Ты находишь в любимой игре секретный уровень, о котором никто раньше не слышал.' },
+    { topic: 'gaming', text: 'Your character suddenly becomes self-aware and starts talking to you.', ru: 'Твой персонаж внезапно осознаёт себя и начинает с тобой разговаривать.' },
+    { topic: 'gaming', text: 'You and your friend get trapped inside an online game for one night.', ru: 'Вы с другом застреваете внутри онлайн-игры на одну ночь.' },
+    { topic: 'movies', text: 'You wake up inside your favourite movie, and the plot has changed.', ru: 'Ты просыпаешься внутри любимого фильма, но сюжет изменился.' },
+    { topic: 'movies', text: 'A famous director asks you to write the ending for a new blockbuster.', ru: 'Известный режиссёр просит тебя написать концовку нового блокбастера.' },
+    { topic: 'movies', text: 'You discover that your quiet neighbour is actually a retired movie villain.', ru: 'Ты узнаёшь, что твой тихий сосед — на самом деле злодей из фильмов на пенсии.' },
+    { topic: 'music', text: 'You find an old cassette tape that plays a song nobody has heard for 50 years.', ru: 'Ты находишь старую кассету с песней, которую никто не слышал 50 лет.' },
+    { topic: 'music', text: 'Your favourite band asks you to play one song with them on stage tonight.', ru: 'Любимая группа просит тебя сыграть с ними одну песню на сцене сегодня вечером.' },
+    { topic: 'music', text: 'Every time you hear a certain melody, something strange happens.', ru: 'Каждый раз, когда ты слышишь одну мелодию, происходит что-то странное.' },
+    { topic: 'general', text: 'The door at the end of the corridor was not there yesterday.', ru: 'Двери в конце коридора вчера ещё не было.' },
+    { topic: 'general', text: 'You receive a letter from your future self with one warning.', ru: 'Ты получаешь письмо от самого себя из будущего с одним предупреждением.' },
+    { topic: 'general', text: 'Your phone starts sending messages before you type them.', ru: 'Твой телефон начинает отправлять сообщения ещё до того, как ты их напечатал.' }
   ],
   B2: [
-    { topic: 'gaming', text: 'The developers released a patch that fixed the most annoying bugs.', ru: 'Разработчики выпустили патч, исправивший самые раздражающие баги.' },
-    { topic: 'gaming', text: 'I prefer story-driven games with complex characters.', ru: 'Я предпочитаю сюжетные игры со сложными персонажами.' },
-    { topic: 'gaming', text: 'Winning this match felt surprisingly satisfying.', ru: 'Победа в этом матче оказалась на удивление приятной.' },
-    { topic: 'movies', text: 'The plot twist completely changed how I saw the main character.', ru: 'Сюжетный поворот полностью изменил моё отношение к главному герою.' },
-    { topic: 'movies', text: "The cinematography was stunning, although the dialogue felt a bit predictable.", ru: 'Операторская работа потрясающая, хотя диалоги немного предсказуемы.' },
-    { topic: 'movies', text: "I'd recommend watching it in the original language with subtitles.", ru: 'Советую смотреть в оригинале с субтитрами.' },
-    { topic: 'music', text: 'The rhythm is catchy, but the lyrics are surprisingly meaningful.', ru: 'Ритм цепляет, а тексты на удивление осмысленные.' },
-    { topic: 'music', text: "I've been listening to this album on repeat all week.", ru: 'Я всю неделю слушаю этот альбом по кругу.' },
-    { topic: 'music', text: "Live concerts have an atmosphere that recordings can't capture.", ru: 'У живых концертов есть атмосфера, которую не передать записью.' },
-    { topic: 'general', text: "I'm trying to become more confident when speaking English.", ru: 'Я стараюсь говорить по-английски увереннее.' },
-    { topic: 'general', text: 'Would you mind explaining that in a bit more detail?', ru: 'Не мог бы ты объяснить это чуть подробнее?' },
-    { topic: 'general', text: "Honestly, I didn't expect it to be that difficult.", ru: 'Честно говоря, я не ожидал, что это будет настолько сложно.' }
+    { topic: 'gaming', text: 'A studio offers you a job on a secret game, but the contract forbids you from telling anyone what you are working on.', ru: 'Студия предлагает тебе работу над секретной игрой, но контракт запрещает рассказывать кому-либо, над чем ты работаешь.' },
+    { topic: 'gaming', text: 'You discover that the NPCs in your favourite game have been keeping a diary about your every move.', ru: 'Ты узнаёшь, что NPC в твоей любимой игре ведут дневник о каждом твоём шаге.' },
+    { topic: 'gaming', text: 'You are asked to design a final boss that cannot be defeated by violence. What is it, and how can players overcome it?', ru: 'Тебя просят придумать финального босса, которого нельзя победить силой. Кто это и как игрокам его одолеть?' },
+    { topic: 'movies', text: 'A director wants to remake your favourite film from the villain’s point of view. How does the story change, and why?', ru: 'Режиссёр хочет переснять твой любимый фильм от лица злодея. Как изменится история и почему?' },
+    { topic: 'movies', text: 'You are a film critic, and a studio offers you money to write a glowing review. What do you do, and what would you say in the review?', ru: 'Ты кинокритик, и студия предлагает тебе деньги за восторженный отзыв. Что ты сделаешь и что напишешь в рецензии?' },
+    { topic: 'movies', text: 'You wake up to find that every scene of your life now has a soundtrack — and the music changes before the events happen.', ru: 'Ты просыпаешься и понимаешь, что у каждой сцены твоей жизни теперь есть саундтрек — и музыка меняется раньше событий.' },
+    { topic: 'music', text: 'A song you wrote years ago becomes a worldwide hit, but someone else claims they wrote it. How do you prove the truth?', ru: 'Песня, которую ты написал много лет назад, становится мировым хитом, но кто-то другой заявляет, что автор он. Как ты докажешь правду?' },
+    { topic: 'music', text: 'You can hear one piece of music only once before it disappears forever. What do you choose, and why?', ru: 'Ты можешь услышать одну мелодию только один раз, после чего она исчезнет навсегда. Что ты выберешь и почему?' },
+    { topic: 'music', text: 'A record label offers to make you famous if you give up your own style. What would you decide, and what would you lose?', ru: 'Лейбл предлагает сделать тебя знаменитым, если ты откажешься от собственного стиля. Что ты решишь и что потеряешь?' },
+    { topic: 'general', text: 'You receive a message from ten years in the future that warns you against a decision you are about to make.', ru: 'Ты получаешь сообщение от себя из будущего, которое предупреждает тебя об одном решении, которое ты собираешься принять.' },
+    { topic: 'general', text: 'A stranger offers you a choice: a comfortable life without surprises or an uncertain life full of adventures. Explain your choice.', ru: 'Незнакомец предлагает тебе выбор: спокойная жизнь без сюрпризов или неопределённая жизнь, полная приключений. Объясни свой выбор.' },
+    { topic: 'general', text: 'You discover that everyone in your town has been keeping the same secret — including your best friend.', ru: 'Ты узнаёшь, что все в твоём городе хранят одну и ту же тайну — включая твоего лучшего друга.' }
   ]
 };
 
@@ -269,4 +260,4 @@ const topicTitles = {
 
 const bucket = (level) => (level === 'B1' || level === 'B2' ? 'B2' : 'A2');
 
-module.exports = { quizzes, words, stories, phrases, talks, requiredWords, topicTitles, bucket };
+module.exports = { quizzes, words, stories, talks, requiredWords, topicTitles, bucket, lessons, lessonTests };

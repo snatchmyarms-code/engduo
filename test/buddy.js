@@ -88,25 +88,46 @@ async function main() {
     if (g.mode === 'story' && g.phase === 'writing' && g.active === pid && !acted.has(key('story'))) {
       acted.add(key('story'));
       await sleep(900);
-      await act('storySubmit', { text: `Meanwhile, we find the ${g.requiredWord} and laugh together.` });
+      // B2 needs two sentences and at least 18 words; this text satisfies both.
+      await act('storySubmit', {
+        text: `Meanwhile, we find the ${g.requiredWord} and laugh together. Then we walk home slowly and promise to return tomorrow again.`
+      });
       return;
     }
     if (g.mode === 'talk' && g.phase === 'answering' && g.active === pid && !acted.has(key('talk'))) {
       acted.add(key('talk'));
       await sleep(900);
-      await act('talkSubmit', { text: 'I think this topic is really interesting because we can share our ideas together.' });
+      // B2 needs 3 sentences and at least 24 words; this text satisfies both.
+      await act('talkSubmit', {
+        text: 'I think this topic is really interesting because we can share our ideas together. In my opinion, it helps us understand each other better. For example, we often find new solutions when we discuss it calmly.'
+      });
       return;
     }
-    if (g.mode === 'pron' && g.phase === 'speaking' && g.active === pid && !acted.has(key('pron'))) {
-      acted.add(key('pron'));
-      await sleep(900);
-      await act('pronSubmit', { transcript: g.phrase.text });
-      return;
-    }
-    if (g.mode === 'pron' && g.phase === 'result' && g.active === pid && !acted.has(key('next'))) {
-      acted.add(key('next'));
-      await sleep(800);
-      await act('pronNext', {});
+    if (g.mode === 'learn') {
+      const t = g.learn && g.learn.test;
+      if (g.phase === 'study' && g.learn && !g.learn.ready && !acted.has('learn:ready')) {
+        acted.add('learn:ready');
+        await sleep(500);
+        await act('learnReady', {});
+        return;
+      }
+      if (g.phase === 'test' && t) {
+        if (t.finished) return;
+        if (t.feedback && !acted.has('learn:next:' + t.index)) {
+          acted.add('learn:next:' + t.index);
+          await sleep(400);
+          await act('learnNext', {});
+          return;
+        }
+        if (t.current && !acted.has('learn:answer:' + t.index)) {
+          acted.add('learn:answer:' + t.index);
+          await sleep(500);
+          const item = (C.lessonTests.B2 || []).find((x) => x.q === t.current.q);
+          const correctText = item ? item.options[item.answer] : '';
+          const option = t.current.options.indexOf(correctText);
+          await act('learnAnswer', { option: option >= 0 ? option : 0 });
+        }
+      }
     }
   };
 
