@@ -242,6 +242,17 @@ async function main() {
   await endGame(code, p1);
   await c1.wait((s) => s.game === null, 3000, 'quiz lobby');
 
+  // --- early end: "back to task selection" from a running game ---
+  console.log('\n[early endGame]');
+  r = await act(code, p1, { type: 'startGame', mode: 'story' });
+  check(r.ok, 'story started for the early-end test');
+  await c1.wait((s) => s.game && s.game.mode === 'story' && s.game.phase === 'writing', 4000, 'story writing');
+  r = await act(code, p2, { type: 'endGame' });
+  check(r.ok, 'game can be stopped mid-round (endGame)');
+  const earlyEnd = await c2.wait((s) => s.game === null, 4000, 'back to task selection');
+  check(earlyEnd.players.length === 2 && earlyEnd.players.every((p) => p.online), 'both players stay in the room after endGame');
+  check(earlyEnd.chat.some((m) => m.kind === 'system' && m.text.includes('прервал')), 'partner sees a "game interrupted" notice');
+
   // --- word duel ---
   console.log('\n[word]');
   r = await act(code, p1, { type: 'startGame', mode: 'word' });

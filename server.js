@@ -690,8 +690,11 @@ function handleAction(room, pid, body) {
       return pronNext(room, pid);
     case 'endGame': {
       if (!room.game) return ok();
-      if (room.game.phase !== 'finished') return err('Сначала доиграйте партию.');
+      const g = room.game;
+      const title = MODE_TITLES[g.mode] || 'Игра';
+      const wasFinished = g.phase === 'finished';
       room.game = null;
+      if (!wasFinished) sys(room, `${player.name} прервал(а) игру «${title}» — возвращаемся к выбору заданий.`);
       broadcast(room);
       return ok();
     }

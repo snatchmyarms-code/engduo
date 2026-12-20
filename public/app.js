@@ -235,13 +235,39 @@ function enterRoom(code, pid, profile) {
 }
 
 /* ============================================================
-   Back to the landing / leave the room
+   Back to the task selection (inside the room)
+   ============================================================ */
+
+async function goToTaskSelect() {
+  if (!app.code || !app.state) return;
+  const g = app.state.game;
+  if (!g) {
+    // Already in the room lobby — the task selection is already on screen.
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    return;
+  }
+  if (g.phase !== 'finished' && !window.confirm('Прервать игру и вернуться к выбору заданий?')) return;
+  const res = await sendAction({ type: 'endGame' });
+  if (!res.ok) {
+    toast(res.error || 'Не удалось вернуться к выбору заданий.');
+    return;
+  }
+  // Optimistically drop the game from local state so the lobby appears at once
+  // (the broadcast with the same state will follow over SSE).
+  if (app.state) app.state.game = null;
+  app.stageKey = '';
+  renderStage();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+/* ============================================================
+   Leave the room / back to the landing
    ============================================================ */
 
 async function leaveToHome() {
   if (app.leaving || !app.code) return;
   const g = app.state && app.state.game;
-  if (g && g.phase !== 'finished' && !window.confirm('Выйти на главную? Текущая игра будет остановлена.')) return;
+  if (g && g.phase !== 'finished' && !window.confirm('Выйти из комнаты? Текущая игра будет остановлена.')) return;
   app.leaving = true;
   const code = app.code;
   const pid = app.pid;
@@ -1354,7 +1380,8 @@ function bindEvents() {
     e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
   });
   $('#btn-copy-link').addEventListener('click', copyLink);
-  $('#btn-home').addEventListener('click', leaveToHome);
+  $('#btn-home').addEventListener('click', goToTaskSelect);
+  $('#btn-leave').addEventListener('click', leaveToHome);
   $('#chat-form').addEventListener('submit', onChatSubmit);
   $('#btn-mic').addEventListener('click', toggleMic);
   $('#stage-content').addEventListener('click', onStageClick);
