@@ -1,0 +1,976 @@
+'use strict';
+
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const zlib = require('node:zlib');
+const C = require('./content.js');
+
+const PORT = Number(process.env.PORT) || 3000;
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const LEVELS = ['A1', 'A2', 'B1', 'B2'];
+const TOPICS = ['gaming', 'movies', 'music', 'general'];
+const AVATARS = ['🎮', '🎬', '🎵', '🦊', '🐼', '🚀', '👾', '🐸', '🎧', '⚡', '🌟', '🍕'];
+const MODE_TITLES = { quiz: 'Викторина', word: 'Объясни и угадай', story: 'Цепочка историй', pron: 'Произношение' };
+const T = process.env.ENGDUO_FAST
+  ? { quiz: 3000, quizReveal: 1000, word: 4000, wordReveal: 1000, story: 4000, pron: 4000, pronResult: 1500, pronTimeout: 800 }
+  : { quiz: 20000, quizReveal: 3500, word: 75000, wordReveal: 3000, story: 90000, pron: 60000, pronResult: 20000, pronTimeout: 8000 };
+
+// Assign stable ids to content items.
+for (const b of ['A2', 'B2']) {
+  C.quizzes[b] = C.quizzes[b].map((q, i) => ({ ...q, id: `q-${b}-${i}` }));
+  C.words[b] = C.words[b].map((w, i) => ({ ...w, id: `w-${b}-${i}` }));
+  C.phrases[b] = C.phrases[b].map((p, i) => ({ ...p, id: `p-${b}-${i}` }));
+}
+C.stories = C.stories.map((s, i) => ({ ...s, id: `s-${i}` }));
+
+// ---------------------------------------------------------------------------
+// Rooms
+// ---------------------------------------------------------------------------
+
+/** @type {Map<string, any>} */
+const rooms = new Map();
+const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+const uid = (n = 8) => crypto.randomBytes(n).toString('hex');
+const rand = (arr) => arr[Math.floor(Math.random() * arr.length)];
+const now = () => Date.now();
+const ok = (data) => ({ ok: true, ...(data || {}) });
+const err = (error) => ({ ok: false, error });
+
+function makeCode() {
+  for (let attempt = 0; attempt < 50; attempt++) {
+    let code = '';
+    for (let i = 0; i < 4; i++) code += CODE_ALPHABET[crypto.randomInt(CODE_ALPHABET.length)];
+    if (!rooms.has(code)) return code;
+  }
+  return uid(3).toUpperCase();
+}
+
+function createRoom() {
+  const room = {
+    code: makeCode(),
+    createdAt: now(),
+    lastActivity: now(),
+    hostId: null,
+    order: [],
+    players: {},
+    clients: {}, // pid -> Set<res>
+    chat: [],
+    voices: new Map(), // msgId -> { mime, data(base64) }
+    game: null,
+    msgSeq: 0
+  };
+  rooms.set(room.code, room);
+  return room;
+}
+
+function currentOrder(room) {
+  return room.order.filter((id) => room.players[id]);
+}
+
+function roomTopics(room) {
+  const set = new Set();
+  for (const p of Object.values(room.players)) {
+    for (const t of p.interests || []) if (TOPICS.includes(t)) set.add(t);
+  }
+  if (!set.has('general')) set.add('general'); // always allow general as fallback pool
+  return [...set];
+}
+
+function sys(room, text) {
+  pushChat(room, { id: uid(), from: 'system', kind: 'system', text, ts: now() });
+}
+
+function pushChat(room, msg) {
+  room.chat.push(msg);
+  if (room.chat.length > 160) room.chat.splice(0, room.chat.length - 160);
+}
+
+// ---------------------------------------------------------------------------
+// State broadcasting (SSE)
+// ---------------------------------------------------------------------------
+
+function sseSend(res, event, data) {
+  try {
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  } catch (_) {
+    /* connection closing */
+  }
+}
+
+function broadcast(room) {
+  const pids = Object.keys(room.clients);
+  if (!pids.length) return;
+  for (const pid of pids) {
+    const set = room.clients[pid];
+    if (!set || !set.size) continue;
+    const state = buildState(room, pid);
+    for (const res of set) sseSend(res, 'state', state);
+  }
+}
+
+function buildState(room, viewerId) {
+  return {
+    code: room.code,
+    serverTime: now(),
+    hostId: room.hostId,
+    players: room.order
+      .map((id) => room.players[id])
+      .filter(Boolean)
+      .map((p) => ({
+        id: p.id,
+        name: p.name,
+        level: p.level,
+        interests: p.interests,
+        avatar: p.avatar,
+        score: p.score,
+        online: p.online,
+        isHost: p.id === room.hostId,
+        isMe: p.id === viewerId
+      })),
+    chat: room.chat,
+    game: room.game ? buildGameView(room, viewerId) : null
+  };
+}
+
+function buildGameView(room, viewerId) {
+  const g = room.game;
+  const base = {
+    mode: g.mode,
+    title: MODE_TITLES[g.mode],
+    phase: g.phase,
+    round: g.index + 1,
+    total: g.rounds,
+    active: g.active,
+    scores: { ...g.scores },
+    deadline: g.deadline || null,
+    serverTime: now(),
+    winner: g.winner || null
+  };
+
+  if (g.mode === 'quiz') {
+    base.question = { topic: g.q.topic, level: g.q.level, text: g.q.text, options: g.q.options };
+    base.phase = g.phase;
+    if (g.phase === 'reveal' || g.phase === 'finished') {
+      base.answer = g.q.answer;
+      base.explain = g.q.explain;
+      base.answered = g.answered;
+    }
+  } else if (g.mode === 'word') {
+    base.describer = g.describer;
+    base.guesser = g.guesser;
+    const showWord = g.phase === 'reveal' || g.phase === 'finished' || viewerId === g.describer;
+    base.word = showWord ? g.word : null;
+    base.result = g.result || null;
+  } else if (g.mode === 'story') {
+    base.prompt = g.prompt;
+    base.lines = g.lines;
+    base.requiredWord = g.requiredWord;
+  } else if (g.mode === 'pron') {
+    base.phrase = g.phrase;
+    base.results = g.results;
+    base.lastResult = g.results.length ? g.results[g.results.length - 1] : null;
+  }
+  return base;
+}
+
+// ---------------------------------------------------------------------------
+// Content picking
+// ---------------------------------------------------------------------------
+
+function pickItem(list, topics, used) {
+  const fresh = (x) => !used.has(x.id);
+  const preferred = list.filter((x) => topics.includes(x.topic) && fresh(x));
+  if (preferred.length) return rand(preferred);
+  const anyFresh = list.filter(fresh);
+  if (anyFresh.length) return rand(anyFresh);
+  return rand(list);
+}
+
+function pickRequiredWord(room, pid, used) {
+  const list = C.requiredWords[C.bucket(room.players[pid].level)];
+  const fresh = list.filter((w) => !used.has(w));
+  const word = fresh.length ? rand(fresh) : rand(list);
+  used.add(word);
+  return word;
+}
+
+function zero(order) {
+  return Object.fromEntries(order.map((id) => [id, 0]));
+}
+
+function award(room, pid, pts) {
+  if (!pts || !room.players[pid]) return;
+  room.players[pid].score += pts;
+  room.game.scores[pid] += pts;
+}
+
+function normalize(text) {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/\u0451/g, 'е')
+    .replace(/[^a-zа-я0-9]+/g, ' ')
+    .trim();
+}
+
+function tokenize(text) {
+  const n = normalize(text);
+  return n ? n.split(' ') : [];
+}
+
+function containsPhrase(textNorm, phraseNorm) {
+  if (!textNorm || !phraseNorm) return false;
+  return ` ${textNorm} `.includes(` ${phraseNorm} `);
+}
+
+function escapeRegExp(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function hasRequiredWord(text, required) {
+  const re = new RegExp(`(^|[^a-z])${escapeRegExp(required.toLowerCase())}([a-z]*)?($|[^a-z])`, 'i');
+  return re.test(text);
+}
+
+function lcsLength(a, b) {
+  const n = a.length;
+  const m = b.length;
+  if (!n || !m) return 0;
+  let prev = new Uint16Array(m + 1);
+  let cur = new Uint16Array(m + 1);
+  for (let i = 1; i <= n; i++) {
+    for (let j = 1; j <= m; j++) {
+      cur[j] = a[i - 1] === b[j - 1] ? prev[j - 1] + 1 : Math.max(prev[j], cur[j - 1]);
+    }
+    const t = prev;
+    prev = cur;
+    cur = t;
+    cur.fill(0);
+  }
+  return prev[m];
+}
+
+function scorePronunciation(target, transcript) {
+  const t = tokenize(target);
+  const s = tokenize(transcript);
+  if (!t.length) return 0;
+  const lcs = lcsLength(t, s);
+  return Math.max(0, Math.min(100, Math.round((lcs / t.length) * 100)));
+}
+
+// ---------------------------------------------------------------------------
+// Game start / turns
+// ---------------------------------------------------------------------------
+
+function canStart(room) {
+  const ids = currentOrder(room);
+  if (ids.length < 2) return 'Нужно два игрока. Позови друга по ссылке!';
+  if (ids.some((id) => !room.players[id].online)) return 'Второй игрок сейчас не в сети.';
+  return null;
+}
+
+function startGame(room, pid, mode) {
+  if (!MODE_TITLES[mode]) return err('Неизвестная игра.');
+  if (room.game && room.game.phase !== 'finished') return err('Игра уже идёт.');
+  const problem = canStart(room);
+  if (problem) return err(problem);
+  for (const p of Object.values(room.players)) p.streak = 0;
+  room.game = null;
+  sys(room, `${room.players[pid].name} запускает игру «${MODE_TITLES[mode]}»`);
+  if (mode === 'quiz') startQuiz(room);
+  else if (mode === 'word') startWord(room);
+  else if (mode === 'story') startStory(room);
+  else if (mode === 'pron') startPron(room);
+  return ok();
+}
+
+function finishGame(room) {
+  const g = room.game;
+  if (!g) return;
+  g.phase = 'finished';
+  g.active = null;
+  g.deadline = null;
+  const values = Object.values(g.scores);
+  const max = Math.max(...values);
+  const winners = currentOrder(room).filter((id) => g.scores[id] === max);
+  g.winner = winners.length === 1 ? winners[0] : 'draw';
+  const scoreLine = currentOrder(room).map((id) => `${room.players[id].name}: ${g.scores[id]}`).join(' · ');
+  sys(
+    room,
+    g.winner === 'draw'
+      ? `«${MODE_TITLES[g.mode]}» завершена — ничья! (${scoreLine})`
+      : `«${MODE_TITLES[g.mode]}» завершена — побеждает ${room.players[g.winner].name}! (${scoreLine})`
+  );
+  broadcast(room);
+}
+
+// ----- Quiz -----------------------------------------------------------------
+
+function startQuiz(room) {
+  const order = currentOrder(room);
+  room.game = {
+    mode: 'quiz',
+    rounds: 8,
+    index: 0,
+    order,
+    active: order[0],
+    phase: 'question',
+    scores: zero(order),
+    used: new Set(),
+    q: null,
+    answered: null,
+    deadline: 0,
+    revealUntil: 0,
+    winner: null
+  };
+  nextQuizQuestion(room, true);
+}
+
+function nextQuizQuestion(room, first) {
+  const g = room.game;
+  if (!first) g.index++;
+  if (g.index >= g.rounds) return finishGame(room);
+  g.active = g.order[g.index % g.order.length];
+  const p = room.players[g.active];
+  const list = C.quizzes[C.bucket(p.level)];
+  const q = pickItem(list, roomTopics(room), g.used);
+  g.used.add(q.id);
+  g.q = { ...q, level: p.level };
+  g.answered = null;
+  g.phase = 'question';
+  g.deadline = now() + T.quiz;
+  g.revealUntil = 0;
+  broadcast(room);
+}
+
+function quizAnswer(room, pid, option) {
+  const g = room.game;
+  if (!g || g.mode !== 'quiz') return err('Сейчас не идёт викторина.');
+  if (g.phase !== 'question') return err('Сейчас нельзя ответить.');
+  if (pid !== g.active) return err('Сейчас отвечает другой игрок — подожди своей очереди.');
+  if (now() > g.deadline) return err('Время вышло.');
+  const idx = Number(option);
+  if (!Number.isInteger(idx) || idx < 0 || idx >= g.q.options.length) return err('Некорректный ответ.');
+  const correct = idx === g.q.answer;
+  const p = room.players[pid];
+  let pts = 0;
+  if (correct) {
+    p.streak = (p.streak || 0) + 1;
+    pts = 10 + Math.min((p.streak - 1) * 2, 6);
+    award(room, pid, pts);
+  } else {
+    p.streak = 0;
+  }
+  g.answered = { pid, option: idx, correct, points: pts };
+  g.phase = 'reveal';
+  g.revealUntil = now() + T.quizReveal;
+  g.deadline = g.revealUntil;
+  broadcast(room);
+  return ok();
+}
+
+function timeoutQuiz(room) {
+  const g = room.game;
+  const p = room.players[g.active];
+  if (p) p.streak = 0;
+  g.answered = { pid: g.active, option: null, correct: false, points: 0, timedOut: true };
+  g.phase = 'reveal';
+  g.revealUntil = now() + T.quizReveal;
+  g.deadline = g.revealUntil;
+  broadcast(room);
+}
+
+// ----- Word duel -------------------------------------------------------------
+
+function startWord(room) {
+  const order = currentOrder(room);
+  room.game = {
+    mode: 'word',
+    rounds: 4,
+    index: 0,
+    order,
+    active: order[0],
+    phase: 'describe',
+    scores: zero(order),
+    used: new Set(),
+    describer: order[0],
+    guesser: order[1],
+    word: null,
+    result: null,
+    deadline: 0,
+    revealUntil: 0,
+    winner: null
+  };
+  nextWordRound(room, true);
+}
+
+function nextWordRound(room, first) {
+  const g = room.game;
+  if (!first) g.index++;
+  if (g.index >= g.rounds) return finishGame(room);
+  g.describer = g.order[g.index % g.order.length];
+  g.guesser = g.order[(g.index + 1) % g.order.length];
+  g.active = g.describer;
+  const p = room.players[g.describer];
+  const list = C.words[C.bucket(p.level)];
+  const w = pickItem(list, roomTopics(room), g.used);
+  g.used.add(w.id);
+  g.word = { ...w, level: p.level };
+  g.result = null;
+  g.phase = 'describe';
+  g.deadline = now() + T.word;
+  g.revealUntil = 0;
+  broadcast(room);
+}
+
+function wordReveal(room, result) {
+  const g = room.game;
+  g.result = result;
+  g.phase = 'reveal';
+  g.revealUntil = now() + T.wordReveal;
+  g.deadline = g.revealUntil;
+  broadcast(room);
+}
+
+function wordGuess(room, pid, guess) {
+  const g = room.game;
+  if (!g || g.mode !== 'word') return err('Сейчас не идёт игра «Объясни и угадай».');
+  if (g.phase !== 'describe') return err('Сейчас нельзя угадывать.');
+  if (pid !== g.guesser) return err('Угадывает тот, кто не объясняет слово.');
+  if (now() > g.deadline) return err('Время вышло.');
+  const guessNorm = normalize(guess);
+  if (!guessNorm) return err('Напиши вариант ответа.');
+  const variants = [g.word.word, ...String(g.word.ru).split(',')].map(normalize).filter(Boolean);
+  const hit = variants.some((v) => containsPhrase(guessNorm, v));
+  if (!hit) return err('Не угадал — попробуй ещё раз!');
+  award(room, g.describer, 10);
+  award(room, g.guesser, 10);
+  wordReveal(room, { solved: true, word: g.word, points: { describer: 10, guesser: 10 } });
+  return ok();
+}
+
+function skipWord(room, pid) {
+  const g = room.game;
+  if (!g || g.mode !== 'word') return err('Сейчас не идёт игра «Объясни и угадай».');
+  if (g.phase !== 'describe') return err('Сейчас нельзя пропустить.');
+  if (pid !== g.describer) return err('Пропустить слово может только тот, кто объясняет.');
+  wordReveal(room, { solved: false, skipped: true, word: g.word, points: { describer: 0, guesser: 0 } });
+  return ok();
+}
+
+function timeoutWord(room) {
+  const g = room.game;
+  wordReveal(room, { solved: false, timedOut: true, word: g.word, points: { describer: 0, guesser: 0 } });
+}
+
+// ----- Story chain -----------------------------------------------------------
+
+function startStory(room) {
+  const order = currentOrder(room);
+  const used = new Set();
+  const prompt = pickItem(C.stories, roomTopics(room), new Set());
+  room.game = {
+    mode: 'story',
+    rounds: 6,
+    index: 0,
+    order,
+    active: order[0],
+    phase: 'writing',
+    scores: zero(order),
+    used,
+    lines: [],
+    prompt,
+    requiredWord: pickRequiredWord(room, order[0], used),
+    deadline: now() + T.story,
+    winner: null
+  };
+  broadcast(room);
+}
+
+function advanceStory(room, line, pointsForPid) {
+  const g = room.game;
+  if (line) g.lines.push(line);
+  if (pointsForPid) award(room, pointsForPid.pid, pointsForPid.points);
+  g.index++;
+  if (g.index >= g.rounds) return finishGame(room);
+  g.active = g.order[g.index % g.order.length];
+  g.requiredWord = pickRequiredWord(room, g.active, g.used);
+  g.deadline = now() + T.story;
+  broadcast(room);
+}
+
+function storySubmit(room, pid, text) {
+  const g = room.game;
+  if (!g || g.mode !== 'story') return err('Сейчас не идёт «Цепочка историй».');
+  if (g.phase !== 'writing') return err('История уже завершена.');
+  if (pid !== g.active) return err('Сейчас ход другого игрока.');
+  if (now() > g.deadline) return err('Время вышло.');
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return err('Напиши предложение на английском.');
+  if (clean.length > 400) return err('Слишком длинное предложение (максимум 400 символов).');
+  const wordsArr = clean.split(' ').filter(Boolean);
+  if (wordsArr.length < 3) return err('Слишком коротко — нужно хотя бы 3 слова.');
+  if (!hasRequiredWord(clean, g.requiredWord)) return err(`Не забудь вставить слово «${g.requiredWord}».`);
+  const points = 10 + (wordsArr.length >= 8 ? 2 : 0);
+  advanceStory(room, { pid, name: room.players[pid].name, text: clean, ts: now() }, { pid, points });
+  return ok();
+}
+
+function timeoutStory(room) {
+  const g = room.game;
+  const p = room.players[g.active];
+  advanceStory(room, { pid: g.active, name: p.name, text: '', skipped: true, ts: now() }, null);
+}
+
+// ----- Pronunciation ---------------------------------------------------------
+
+function startPron(room) {
+  const order = currentOrder(room);
+  room.game = {
+    mode: 'pron',
+    rounds: 4,
+    index: 0,
+    order,
+    active: order[0],
+    phase: 'speaking',
+    scores: zero(order),
+    used: new Set(),
+    results: [],
+    phrase: null,
+    deadline: 0,
+    winner: null
+  };
+  nextPhrase(room, true);
+}
+
+function nextPhrase(room, first) {
+  const g = room.game;
+  if (!first) g.index++;
+  if (g.index >= g.rounds) return finishGame(room);
+  g.active = g.order[g.index % g.order.length];
+  const p = room.players[g.active];
+  const phrase = pickItem(C.phrases[C.bucket(p.level)], roomTopics(room), g.used);
+  g.used.add(phrase.id);
+  g.phrase = { ...phrase, level: p.level };
+  g.phase = 'speaking';
+  g.deadline = now() + T.pron;
+  broadcast(room);
+}
+
+function pronSubmit(room, pid, transcript) {
+  const g = room.game;
+  if (!g || g.mode !== 'pron') return err('Сейчас не идёт тренировка произношения.');
+  if (g.phase !== 'speaking') return err('Сейчас не твой ход.');
+  if (pid !== g.active) return err('Сейчас говорит другой игрок.');
+  if (now() > g.deadline) return err('Время вышло.');
+  const said = String(transcript || '').trim().slice(0, 600);
+  if (!said) return err('Речь не распознана — попробуй сказать ещё раз.');
+  const score = scorePronunciation(g.phrase.text, said);
+  const points = Math.round(score / 10);
+  award(room, pid, points);
+  g.results.push({ pid, name: room.players[pid].name, target: g.phrase.text, transcript: said, score, points, ts: now() });
+  g.phase = 'result';
+  g.deadline = now() + T.pronResult;
+  broadcast(room);
+  return ok();
+}
+
+function timeoutPron(room) {
+  const g = room.game;
+  g.results.push({ pid: g.active, name: room.players[g.active].name, target: g.phrase.text, transcript: '', score: 0, points: 0, timedOut: true, ts: now() });
+  g.phase = 'result';
+  g.deadline = now() + T.pronTimeout;
+  broadcast(room);
+}
+
+function pronNext(room, pid) {
+  const g = room.game;
+  if (!g || g.mode !== 'pron' || g.phase !== 'result') return err('Сейчас нельзя перейти дальше.');
+  if (pid !== g.active) return err('Дальше переходит тот, кто говорит.');
+  nextPhrase(room, false);
+  return ok();
+}
+
+// ---------------------------------------------------------------------------
+// Actions
+// ---------------------------------------------------------------------------
+
+function handleAction(room, pid, body) {
+  const player = room.players[pid];
+  if (!player) return err('Сессия устарела — обнови страницу.');
+  room.lastActivity = now();
+
+  switch (body.type) {
+    case 'chat': {
+      const text = String(body.text || '').replace(/\s+/g, ' ').trim().slice(0, 600);
+      if (!text) return err('Пустое сообщение.');
+      pushChat(room, { id: uid(), from: pid, name: player.name, avatar: player.avatar, kind: 'text', text, ts: now() });
+      broadcast(room);
+      return ok();
+    }
+    case 'voice': {
+      const audio = String(body.audio || '');
+      const m = /^data:(audio\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/i.exec(audio);
+      if (!m) return err('Некорректная аудиозапись.');
+      if (m[2].length > 2_200_000) return err('Слишком длинная запись — до ~15 секунд.');
+      const duration = Math.max(0, Math.min(60, Math.round(Number(body.duration) || 0)));
+      const id = uid();
+      room.voices.set(id, { mime: m[1], data: m[2] });
+      while (room.voices.size > 30) {
+        const oldest = room.voices.keys().next().value;
+        room.voices.delete(oldest);
+      }
+      pushChat(room, {
+        id,
+        from: pid,
+        name: player.name,
+        avatar: player.avatar,
+        kind: 'voice',
+        audioId: id,
+        duration,
+        text: '🎤 Голосовое сообщение',
+        ts: now()
+      });
+      broadcast(room);
+      return ok();
+    }
+    case 'startGame':
+      return startGame(room, pid, body.mode);
+    case 'quizAnswer':
+      return quizAnswer(room, pid, body.option);
+    case 'wordGuess':
+      return wordGuess(room, pid, body.guess);
+    case 'skipWord':
+      return skipWord(room, pid);
+    case 'storySubmit':
+      return storySubmit(room, pid, body.text);
+    case 'pronSubmit':
+      return pronSubmit(room, pid, body.transcript);
+    case 'pronNext':
+      return pronNext(room, pid);
+    case 'endGame': {
+      if (!room.game) return ok();
+      if (room.game.phase !== 'finished') return err('Сначала доиграйте партию.');
+      room.game = null;
+      broadcast(room);
+      return ok();
+    }
+    default:
+      return err('Неизвестное действие.');
+  }
+}
+
+// ---------------------------------------------------------------------------
+// HTTP helpers
+// ---------------------------------------------------------------------------
+
+function sendJson(res, status, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'Content-Length': Buffer.byteLength(body)
+  });
+  res.end(body);
+}
+
+function readBody(req, limit = 4_000_000) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > limit) {
+        reject(new Error('Body too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+async function readJson(req) {
+  const raw = await readBody(req);
+  if (!raw) return {};
+  try {
+    return JSON.parse(raw);
+  } catch (_) {
+    return {};
+  }
+}
+
+function sanitizeProfile(body) {
+  const name = String(body.name || '').replace(/\s+/g, ' ').trim().slice(0, 24);
+  if (name.length < 2) return { error: 'Имя должно быть не короче 2 символов.' };
+  const level = LEVELS.includes(body.level) ? body.level : 'A2';
+  const interests = Array.isArray(body.interests)
+    ? [...new Set(body.interests.filter((t) => TOPICS.includes(t)))]
+    : [];
+  if (!interests.length) return { error: 'Выбери хотя бы одну тему.' };
+  let avatar = typeof body.avatar === 'string' ? body.avatar.trim() : '';
+  if (!avatar || [...avatar].length > 4) avatar = AVATARS[0];
+  return { profile: { name, level, interests, avatar } };
+}
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon'
+};
+
+const gzipCache = new Map();
+const COMPRESSIBLE = new Set(['.html', '.css', '.js', '.json', '.svg']);
+
+function serveStatic(req, res, pathname) {
+  let rel = pathname === '/' ? '/index.html' : pathname;
+  try {
+    rel = decodeURIComponent(rel);
+  } catch (_) {
+    return sendText(res, 400, 'Bad request');
+  }
+  const file = path.join(PUBLIC_DIR, rel);
+  if (!file.startsWith(PUBLIC_DIR)) return sendText(res, 403, 'Forbidden');
+  fs.stat(file, (se, st) => {
+    if (se || !st.isFile()) return sendText(res, 404, 'Not found');
+    const ext = path.extname(file).toLowerCase();
+    const etag = `"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`;
+    const headers = {
+      'Content-Type': MIME[ext] || 'application/octet-stream',
+      'Cache-Control': 'no-cache',
+      'ETag': etag,
+      'Vary': 'Accept-Encoding'
+    };
+    if (req.headers['if-none-match'] === etag) {
+      res.writeHead(304, headers);
+      return res.end();
+    }
+    const wantsGzip = COMPRESSIBLE.has(ext) && /\bgzip\b/.test(req.headers['accept-encoding'] || '');
+    fs.readFile(file, (e, data) => {
+      if (e) return sendText(res, 404, 'Not found');
+      let body = data;
+      if (wantsGzip) {
+        const key = `${file}:${st.size}:${Math.floor(st.mtimeMs)}`;
+        let gz = gzipCache.get(key);
+        if (!gz) {
+          gz = zlib.gzipSync(data, { level: 9 });
+          if (gzipCache.size > 40) gzipCache.clear();
+          gzipCache.set(key, gz);
+        }
+        if (gz.length < data.length) {
+          body = gz;
+          headers['Content-Encoding'] = 'gzip';
+        }
+      }
+      headers['Content-Length'] = body.length;
+      res.writeHead(200, headers);
+      res.end(body);
+    });
+  });
+}
+
+function sendText(res, status, text) {
+  res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Length': Buffer.byteLength(text) });
+  res.end(text);
+}
+
+// ---------------------------------------------------------------------------
+// Request handler
+// ---------------------------------------------------------------------------
+
+const server = http.createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url, 'http://localhost');
+    const pathname = url.pathname;
+
+    if (req.method === 'POST' && pathname === '/api/join') {
+      const body = await readJson(req);
+      const check = sanitizeProfile(body);
+      if (check.error) return sendJson(res, 400, err(check.error));
+      const rawCode = String(body.code || '').trim().toUpperCase();
+      const existingPid = String(body.pid || '').trim();
+
+      if (rawCode) {
+        const room = rooms.get(rawCode);
+        if (!room) return sendJson(res, 404, err('Комната не найдена. Проверь код или создай новую.'));
+        if (existingPid && room.players[existingPid]) {
+          Object.assign(room.players[existingPid], check.profile);
+          room.lastActivity = now();
+          broadcast(room);
+          return sendJson(res, 200, ok({ code: room.code, pid: existingPid }));
+        }
+        if (room.order.length >= 2) return sendJson(res, 409, err('В комнате уже два игрока.'));
+        const pid = uid(10);
+        const p = { id: pid, ...check.profile, score: 0, streak: 0, online: false, joinedAt: now() };
+        room.players[pid] = p;
+        room.order.push(pid);
+        room.lastActivity = now();
+        sys(room, `${p.name} присоединяется к комнате`);
+        broadcast(room);
+        return sendJson(res, 200, ok({ code: room.code, pid }));
+      }
+
+      const room = createRoom();
+      const pid = uid(10);
+      room.hostId = pid;
+      const p = { id: pid, ...check.profile, score: 0, streak: 0, online: false, joinedAt: now() };
+      room.players[pid] = p;
+      room.order.push(pid);
+      sys(room, `Комната создана. ${p.name} ждёт друга!`);
+      return sendJson(res, 200, ok({ code: room.code, pid }));
+    }
+
+    if (req.method === 'POST' && pathname === '/api/action') {
+      const body = await readJson(req);
+      const room = rooms.get(String(body.room || '').toUpperCase());
+      if (!room) return sendJson(res, 404, err('Комната не найдена или сервер перезапускался. Обнови страницу.'));
+      const pid = String(body.pid || '');
+      if (!room.players[pid]) return sendJson(res, 400, err('Сессия устарела — обнови страницу.'));
+      if (body.type === 'updateProfile') {
+        const check = sanitizeProfile(body);
+        if (check.error) return sendJson(res, 400, err(check.error));
+        Object.assign(room.players[pid], check.profile);
+        room.lastActivity = now();
+        broadcast(room);
+        return sendJson(res, 200, ok());
+      }
+      const result = handleAction(room, pid, body);
+      return sendJson(res, result.ok ? 200 : 400, result);
+    }
+
+    if (req.method === 'GET' && pathname === '/api/events') {
+      const code = String(url.searchParams.get('room') || '').toUpperCase();
+      const pid = String(url.searchParams.get('pid') || '');
+      const room = rooms.get(code);
+      const player = room && room.players[pid];
+      if (!room || !player) return sendText(res, 404, 'Room not found');
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no'
+      });
+      res.write('retry: 2000\n\n');
+      if (!room.clients[pid]) room.clients[pid] = new Set();
+      room.clients[pid].add(res);
+      player.online = true;
+      player.lastSeen = now();
+      room.lastActivity = now();
+      broadcast(room);
+      req.on('close', () => {
+        const set = room.clients[pid];
+        if (set) set.delete(res);
+        const remaining = set ? set.size : 0;
+        if (!remaining) {
+          setTimeout(() => {
+            const cur = room.clients[pid];
+            if ((!cur || cur.size === 0) && room.players[pid] && room.players[pid].online) {
+              room.players[pid].online = false;
+              broadcast(room);
+            }
+          }, 4000);
+        }
+      });
+      return;
+    }
+
+    if (req.method === 'GET' && pathname.startsWith('/api/voice/')) {
+      const parts = pathname.split('/'); // ['', 'api', 'voice', CODE, ID]
+      const room = rooms.get(String(parts[3] || '').toUpperCase());
+      const voice = room && room.voices.get(parts[4] || '');
+      if (!voice) return sendText(res, 404, 'Not found');
+      const buf = Buffer.from(voice.data, 'base64');
+      res.writeHead(200, {
+        'Content-Type': voice.mime,
+        'Content-Length': buf.length,
+        'Cache-Control': 'private, max-age=300',
+        'Accept-Ranges': 'none'
+      });
+      res.end(buf);
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/healthz') {
+      return sendJson(res, 200, { ok: true, rooms: rooms.size, now: now() });
+    }
+
+    if (req.method === 'GET') return serveStatic(req, res, pathname);
+    return sendText(res, 405, 'Method not allowed');
+  } catch (e) {
+    console.error('[engduo] request error:', e);
+    if (!res.headersSent) sendJson(res, 500, err('Ошибка сервера. Попробуй ещё раз.'));
+    else res.end();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Ticker, heartbeat, cleanup
+// ---------------------------------------------------------------------------
+
+function advanceAfterReveal(room) {
+  const g = room.game;
+  if (!g) return;
+  if (g.mode === 'quiz') nextQuizQuestion(room, false);
+  else if (g.mode === 'word') nextWordRound(room, false);
+}
+
+setInterval(() => {
+  const t = now();
+  for (const room of rooms.values()) {
+    const g = room.game;
+    if (!g || g.phase === 'finished' || !g.deadline) continue;
+    room.lastActivity = room.lastActivity || t;
+    try {
+      if (g.phase === 'reveal') {
+        if (g.revealUntil && t >= g.revealUntil) advanceAfterReveal(room);
+        continue;
+      }
+      if (g.phase === 'result' && g.mode === 'pron') {
+        if (t >= g.deadline) nextPhrase(room, false);
+        continue;
+      }
+      if (t >= g.deadline) {
+        if (g.mode === 'quiz' && g.phase === 'question') timeoutQuiz(room);
+        else if (g.mode === 'word' && g.phase === 'describe') timeoutWord(room);
+        else if (g.mode === 'story' && g.phase === 'writing') timeoutStory(room);
+        else if (g.mode === 'pron' && g.phase === 'speaking') timeoutPron(room);
+      }
+    } catch (e) {
+      console.error('[engduo] ticker error:', e);
+    }
+  }
+}, process.env.ENGDUO_FAST ? 80 : 400);
+
+setInterval(() => {
+  for (const room of rooms.values()) {
+    for (const set of Object.values(room.clients)) {
+      for (const res of set) {
+        try {
+          res.write(': hb\n\n');
+        } catch (_) {
+          /* ignore */
+        }
+      }
+    }
+  }
+}, 20000);
+
+setInterval(() => {
+  const t = now();
+  for (const [code, room] of rooms.entries()) {
+    const connected = Object.values(room.clients).some((s) => s && s.size > 0);
+    if (!connected && t - room.lastActivity > 2 * 60 * 60 * 1000) rooms.delete(code);
+  }
+}, 5 * 60 * 1000);
+
+server.listen(PORT, () => {
+  console.log(`[engduo] listening on http://localhost:${PORT} (all interfaces)`);
+});

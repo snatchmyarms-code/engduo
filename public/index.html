@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EngDuo — английский вдвоём</title>
+  <meta name="description" content="Игровая платформа для практики английского вдвоём: викторина, угадай слово, цепочка историй и произношение.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8C%90%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="app">
+    <!-- ============ LANDING ============ -->
+    <section id="screen-landing" class="screen landing">
+      <div class="hero">
+        <div class="brand big">🌐 EngDuo</div>
+        <h1>Английский <span class="grad">вдвоём</span>.<br>Играйте, болтайте, бросайте вызов.</h1>
+        <p class="lead">Комната для тебя и друга: викторина, «объясни и угадай», цепочка историй и тренировка произношения. Уровень и темы — у каждого свои.</p>
+        <ul class="features">
+          <li><span class="f-ico">⚡</span><span><b>4 мини-игры</b> на двоих в реальном времени</span></li>
+          <li><span class="f-ico">🎯</span><span><b>A2 и B2</b> — вопросы подбираются под уровень каждого</span></li>
+          <li><span class="f-ico">🎮</span><span>Контент про <b>игры, фильмы, аниме и музыку</b></span></li>
+          <li><span class="f-ico">🎤</span><span><b>Голосовые</b> в чате и тренировка произношения</span></li>
+        </ul>
+      </div>
+
+      <div class="card auth-card">
+        <h2 id="auth-title">Создать комнату</h2>
+        <p class="muted" id="auth-sub">Настрой профиль — и зови друга по ссылке.</p>
+        <form id="profile-form" novalidate>
+          <label class="field-label">Аватар</label>
+          <div id="avatar-picker" class="avatar-picker" role="radiogroup" aria-label="Аватар"></div>
+
+          <label class="field-label" for="name-input">Имя</label>
+          <input id="name-input" class="input" maxlength="24" placeholder="Например, Саша" autocomplete="nickname">
+
+          <label class="field-label">Мой уровень английского</label>
+          <div id="level-picker" class="level-picker" role="radiogroup" aria-label="Уровень английского"></div>
+
+          <label class="field-label">Что мне интересно <span class="muted-small">(можно несколько)</span></label>
+          <div id="interest-picker" class="chips" role="group" aria-label="Интересы"></div>
+
+          <div id="join-code-wrap" class="join-code-wrap hidden">
+            <label class="field-label" for="code-input">Код комнаты</label>
+            <input id="code-input" class="input code-input" maxlength="4" placeholder="ABCD" autocapitalize="characters" autocomplete="off" spellcheck="false">
+          </div>
+
+          <div id="auth-error" class="error hidden" role="alert"></div>
+
+          <div class="auth-actions">
+            <button type="submit" id="btn-enter" class="btn btn-primary btn-lg">Создать комнату</button>
+            <button type="button" id="btn-join-existing" class="btn btn-ghost btn-lg">Войти по коду</button>
+          </div>
+          <p class="tiny muted" id="auth-hint">Уже есть ссылка от друга? Просто открой её в браузере.</p>
+        </form>
+      </div>
+    </section>
+
+    <!-- ============ ROOM ============ -->
+    <section id="screen-room" class="screen room hidden">
+      <header class="topbar">
+        <div class="brand small">🌐 EngDuo</div>
+        <div class="room-meta">
+          <span class="muted">Комната</span>
+          <span id="room-code" class="code-pill">----</span>
+          <button id="btn-copy-link" class="btn btn-small btn-secondary" type="button">🔗 Скопировать ссылку</button>
+        </div>
+        <div id="conn-status" class="conn-status online">● онлайн</div>
+      </header>
+
+      <div class="room-layout">
+        <main class="stage">
+          <div id="players-bar" class="players-bar"></div>
+          <div id="stage-content" class="stage-content"></div>
+        </main>
+
+        <aside class="chat-panel card">
+          <div class="chat-head">
+            <div class="chat-title">💬 Чат</div>
+            <span class="muted-small">Пишите по-английски!</span>
+          </div>
+          <div id="chat-messages" class="chat-messages" aria-live="polite"></div>
+          <form id="chat-form" class="chat-form" autocomplete="off">
+            <button type="button" id="btn-mic" class="btn btn-icon" title="Голосовое сообщение" aria-label="Записать голосовое сообщение">🎤</button>
+            <input id="chat-input" class="input chat-input" maxlength="600" placeholder="Напиши сообщение..." autocomplete="off">
+            <button type="submit" class="btn btn-primary btn-send" title="Отправить" aria-label="Отправить">➤</button>
+          </form>
+          <div id="mic-state" class="mic-state hidden" role="status"></div>
+        </aside>
+      </div>
+    </section>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

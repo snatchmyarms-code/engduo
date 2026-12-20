@@ -1,0 +1,14 @@
+{
+  "name": "engduo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "EngDuo — платформа для практики английского вдвоём: чат, 4 мини-игры, голос",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test:smoke": "node test/smoke.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
