@@ -22,15 +22,17 @@ const TOPICS = [
 const TOPIC_TITLES = { gaming: 'Игры', movies: 'Фильмы и аниме', music: 'Музыка', general: 'Общие темы' };
 const TOPIC_ICONS = { gaming: '🎮', movies: '🎬', music: '🎵', general: '🌍' };
 const MODE_ICONS = { quiz: '⚡', word: '🕵️', story: '📖', talk: '💬', learn: '📚' };
-const ROUND_DEFAULTS = { quiz: 8, word: 4, story: 6, talk: 6, learn: 8 };
+const ROUND_DEFAULTS = { quiz: 8, word: 4, story: 6, talk: 8, learn: 8 };
 const ROUND_OPTIONS = Array.from({ length: 20 }, (_, i) => i + 1);
+const ROUND_MIN_BY_MODE = { talk: 2 };
 const ROUND_MAX_BY_MODE = { learn: 12 };
+const modeMinRounds = (mode) => ROUND_MIN_BY_MODE[mode] || 1;
 const modeMaxRounds = (mode) => ROUND_MAX_BY_MODE[mode] || 20;
 const MODE_CARDS = [
   { mode: 'quiz', icon: '⚡', title: 'Викторина', en: 'Quiz Duel', cls: 'violet', desc: 'По очереди отвечаем на вопросы про игры, фильмы и музыку. Вопросы подбираются под уровень каждого.' },
   { mode: 'word', icon: '🕵️', title: 'Объясни и угадай', en: 'Word Duel', cls: 'cyan', desc: 'Один объясняет слово по-английски в чате или голосом, второй угадывает.' },
   { mode: 'story', icon: '📖', title: 'Цепочка историй', en: 'Story Chain', cls: 'amber', desc: 'Придумываем общую историю. A1/A2 пишут простые предложения, B1/B2 — развёрнутые продолжения из двух предложений с обязательным словом.' },
-  { mode: 'talk', icon: '💬', title: 'Разговор', en: 'Talk Time', cls: 'sky', desc: 'Тема и вопрос под твой уровень: A1/A2 — короткий ответ, B1/B2 — развёрнутое мнение с причиной и примером. Без таймера, микрофон не нужен.' },
+  { mode: 'talk', icon: '💬', title: 'Разговор', en: 'Talk Time', cls: 'sky', desc: 'Живой диалог по общей сцене: отвечай на реплику партнёра и задавай встречный вопрос. Длина, задание и подсказки — под уровень каждого. Без таймера.' },
   { mode: 'learn', icon: '📚', title: 'Учебная часть', en: 'Grammar Lab', cls: 'emerald', desc: 'Все 12 времён под твой уровень: формулы, частые предложения и объяснения «зачем и почему». В конце — небольшой тест. Без таймера.' }
 ];
 
@@ -518,8 +520,16 @@ function lobbyHtml(s) {
     <div class="section-title">Выбери игру или учебную часть <span class="muted-small">вдвоём · задания под уровень каждого · число раундов можно менять</span></div>
     <div class="modes-grid">${MODE_CARDS.map((m) => {
       const current = s.settings && Number.isInteger(s.settings[m.mode]) ? s.settings[m.mode] : ROUND_DEFAULTS[m.mode];
+      const min = modeMinRounds(m.mode);
       const max = modeMaxRounds(m.mode);
       const isLearn = m.mode === 'learn';
+      const isTalk = m.mode === 'talk';
+      const unit = isLearn ? 'Вопросов' : isTalk ? 'Реплик' : 'Раундов';
+      const title = isLearn
+        ? 'Сколько вопросов будет в тесте — настройку видят оба игрока'
+        : isTalk
+          ? 'Сколько реплик будет в диалоге (минимум 2) — настройку видят оба игрока'
+          : 'Сколько раундов играть — настройку видят оба игрока';
       return `<div class="mode-card ${m.cls}">
         <div class="mode-ico">${m.icon}</div>
         <div class="mode-title">${m.title}</div>
@@ -527,10 +537,10 @@ function lobbyHtml(s) {
         <p class="mode-desc">${m.desc}</p>
         <div class="mode-foot">
           <button type="button" class="btn btn-primary mode-btn" data-action="start" data-mode="${m.mode}">${isLearn ? 'Учиться ➤' : 'Играть ➤'}</button>
-          <label class="rounds-setup" title="${isLearn ? 'Сколько вопросов будет в тесте — настройку видят оба игрока' : 'Сколько раундов играть — настройку видят оба игрока'}">
-            <span>${isLearn ? 'Вопросов' : 'Раундов'}</span>
-            <select class="input select-sm" data-rounds-mode="${m.mode}" aria-label="${isLearn ? 'Количество вопросов теста' : `Количество раундов в игре «${m.title}»`}">
-              ${ROUND_OPTIONS.filter((n) => n <= max).map((n) => `<option value="${n}" ${n === current ? 'selected' : ''}>${n}</option>`).join('')}
+          <label class="rounds-setup" title="${title}">
+            <span>${unit}</span>
+            <select class="input select-sm" data-rounds-mode="${m.mode}" aria-label="${isLearn ? 'Количество вопросов теста' : isTalk ? 'Количество реплик в разговоре' : `Количество раундов в игре «${m.title}»`}">
+              ${ROUND_OPTIONS.filter((n) => n >= min && n <= max).map((n) => `<option value="${n}" ${n === current ? 'selected' : ''}>${n}</option>`).join('')}
             </select>
           </label>
         </div>
@@ -602,10 +612,11 @@ function gameHeadHtml(g) {
         <span class="timer-text"></span>
       </div>`
     : `<div class="no-timer">${g.mode === 'talk' ? '💬 Без таймера — общайтесь в Discord в удобном темпе' : 'Без таймера'}</div>`;
+  const roundLabel = g.mode === 'talk' ? 'Реплика' : 'Раунд';
   return `<div class="game-head">
     <div class="game-head-left">
       <span class="mode-chip ${g.mode}">${MODE_ICONS[g.mode] || ''} ${esc(g.title)}</span>
-      <span class="round-label">Раунд ${g.round} / ${g.total}</span>
+      <span class="round-label">${roundLabel} ${g.round} / ${g.total}</span>
       <span class="dots">${dots}</span>
     </div>
     ${timer}
@@ -971,79 +982,146 @@ function sentencesRu(n) {
   return 'предложений';
 }
 
-function talkAnswersHtml(s, answers) {
-  return answers.map((a, i) => {
-    if (a.skipped) {
-      return `<div class="talk-answer">
-        ${a.prompt ? `<div class="talk-q"><span class="talk-q-num">${i + 1}</span>${esc(a.prompt)}</div>` : ''}
-        <div class="story-line skipped"><span>… ход пропущен (${esc(a.name)})</span></div>
+function talkTranscriptHtml(s, answers) {
+  return answers
+    .map((a) => {
+      const player = s.players.find((p) => p.id === a.pid);
+      const avatar = player ? player.avatar : '💬';
+      const mine = a.pid === app.pid ? ' mine' : '';
+      const move = a.moveTitle
+        ? `<span class="talk-move-tag">${a.moveIcon ? esc(a.moveIcon) : '💬'} ${esc(a.moveTitle)}</span>`
+        : '';
+      return `<div class="talk-bubble${mine}" style="--pcolor:${playerColor(s, a.pid)}">
+        <span class="talk-avatar" aria-hidden="true">${esc(avatar)}</span>
+        <div class="talk-bubble-main">
+          <div class="talk-bubble-head">
+            <b class="talk-name">${esc(a.name)}</b>
+            ${a.level ? `<span class="talk-level">${esc(a.level)}</span>` : ''}
+            ${move}
+            ${a.replyTo ? `<span class="talk-reply-tag">↪ ${esc(a.replyTo.name)}</span>` : ''}
+            ${a.points ? `<span class="talk-pts">+${a.points}</span>` : ''}
+          </div>
+          <div class="talk-bubble-text">${esc(a.text)}</div>
+        </div>
       </div>`;
-    }
-    return `<div class="talk-answer">
-      ${a.prompt ? `<div class="talk-q"><span class="talk-q-num">${i + 1}</span>${esc(a.prompt)}</div>` : ''}
-      <div class="story-line">
-        <span class="story-author" style="--pcolor:${playerColor(s, a.pid)}">${esc(a.name)}</span>
-        <span class="story-text">${esc(a.text)}</span>
-        ${a.points ? `<span class="talk-pts">+${a.points}</span>` : ''}
-      </div>
-    </div>`;
-  }).join('');
+    })
+    .join('');
+}
+
+function talkPhrasesHtml(prompt, isActive, activeName) {
+  const hints = prompt.hints || {};
+  const answers = hints.answers || [];
+  const reactions = hints.reactions || [];
+  const questions = hints.questions || [];
+  if (!answers.length && !reactions.length && !questions.length) return '';
+  const title = isActive ? '💡 Твои полезные фразы для этой реплики' : `💡 Полезные фразы для ${esc(activeName || 'партнёра')}`;
+  const row = (label, items) =>
+    items.length
+      ? `<div class="talk-phrase-row">
+          <span class="talk-phrase-label">${label}</span>
+          ${items.map((item) => `<span class="talk-phrase-chip">${esc(item)}</span>`).join('')}
+        </div>`
+      : '';
+  return `<div class="talk-phrases">
+    <div class="talk-phrases-title">${title}</div>
+    ${row('Ответ', answers)}
+    ${row('Реакция', reactions)}
+    ${row('Вопрос', questions)}
+  </div>`;
+}
+
+function talkVocabHtml(prompt) {
+  const vocab = prompt.vocab || [];
+  if (!vocab.length) return '';
+  return `<div class="hint-words">
+    <span class="muted-small">Слова по теме:</span>
+    ${vocab
+      .map(
+        (v) =>
+          `<span class="hint-chip">${esc(v.en)}${v.ru ? ` <span class="hint-ru">— ${esc(v.ru)}</span>` : ''}</span>`
+      )
+      .join('')}
+  </div>`;
 }
 
 function talkHtml(s, g) {
   const me = meOf(s);
   const active = s.players.find((p) => p.id === g.active);
+  const activeName = active ? active.name : 'друг';
   const isActive = g.active === me.id;
   const prompt = g.prompt || {};
-  const kindLabel = prompt.kind === 'sentence' ? '✍️ Составь предложение' : '❓ Ответь на вопрос';
+  const move = prompt.move || {};
   const history = g.answers && g.answers.length
-    ? talkAnswersHtml(s, g.answers)
-    : `<div class="story-empty muted">Здесь появится ваш диалог. Начни разговор первым — партнёр увидит твой ответ.</div>`;
-  const hints = (prompt.hints || []).length
-    ? `<div class="hint-words"><span class="muted-small">Полезные слова:</span>${prompt.hints.map((h) => `<span class="hint-chip">${esc(h)}</span>`).join('')}</div>`
+    ? talkTranscriptHtml(s, g.answers)
+    : `<div class="talk-empty muted">Здесь появится ваш диалог. Первая реплика начнёт разговор — партнёр увидит её сразу.</div>`;
+  const scenario = prompt.scenarioTitle
+    ? `<div class="talk-scenario">
+        <div class="talk-scenario-title">${TOPIC_ICONS[prompt.topic] || '🌍'} ${esc(prompt.scenarioTitle)}${
+          prompt.scenarioTitleRu ? ` <span class="muted-small">· ${esc(prompt.scenarioTitleRu)}</span>` : ''
+        }</div>
+        <p class="talk-setup">${esc(prompt.setup || '')}</p>
+        ${prompt.setupRu ? `<p class="talk-setup-ru">${esc(prompt.setupRu)}</p>` : ''}
+      </div>`
     : '';
+  const replyQuote = prompt.replyTo
+    ? `<div class="talk-reply-quote">
+        <div class="talk-reply-label">↪ Отвечаешь на реплику ${esc(prompt.replyTo.name)}${
+          prompt.replyTo.level ? ` · ${esc(prompt.replyTo.level)}` : ''
+        }</div>
+        <div class="talk-reply-text">${esc(prompt.replyTo.text)}</div>
+        <div class="prompt-actions">
+          <button type="button" class="btn btn-small btn-secondary" data-action="listen" data-text="${esc(prompt.replyTo.text)}">🔊 Послушать реплику</button>
+        </div>
+      </div>`
+    : '';
+  const promptText =
+    prompt.kind === 'start' && prompt.ru
+      ? `<p class="prompt-text">${esc(prompt.text || '')}</p><p class="prompt-ru">${esc(prompt.ru)}</p>`
+      : `<p class="prompt-text talk-instruction">${esc(prompt.text || '')}</p>`;
+  const phrases = talkPhrasesHtml(prompt, isActive, activeName);
+  const vocab = talkVocabHtml(prompt);
   const minWords = g.minWords || 6;
   const bonusWords = g.bonusWords || 0;
   const minSentences = g.minSentences || 1;
   const rule =
     `Минимум ${minWords} ${wordsRu(minWords)} · ${minSentences} ${sentencesRu(minSentences)}` +
+    (g.requiresQuestion ? ' · нужен вопрос со знаком «?»' : ' · финальная реплика') +
     (bonusWords ? ` · ${bonusWords}+ ${wordsRu(bonusWords)} — бонус +2` : '');
-  const placeholder =
-    minSentences > 1
-      ? `Напиши ответ (минимум ${minSentences} предложения, разделяй их точками)…`
-      : 'Напиши ответ на английском…';
+  const placeholder = prompt.placeholder || 'Напиши реплику на английском…';
 
   let writerArea;
   if (isActive) {
     writerArea = `<form id="talk-form" class="story-form" autocomplete="off">
-      <textarea id="talk-input" class="input textarea" rows="3" maxlength="800" placeholder="${placeholder}"></textarea>
+      <textarea id="talk-input" class="input textarea" rows="3" maxlength="800" placeholder="${esc(placeholder)}"></textarea>
       <div class="story-form-row">
         <span class="hint-word">${rule}</span>
         <button type="submit" class="btn btn-primary">Ответить ➤</button>
       </div>
-      <div class="muted-small talk-tip">💬 Таймера нет. Можно проговорить ответ вслух в Discord, а сюда написать текстом — микрофон не нужен.</div>
+      <div class="muted-small talk-tip">💬 Это диалог: реагируй на слова партнёра и задавай встречные вопросы. Таймера нет — пиши в удобном темпе, а вслух можно проговорить в Discord.</div>
       <div id="talk-error" class="form-error hidden"></div>
     </form>`;
   } else {
-    writerArea = `<div class="turn-banner">✍️ Сейчас отвечает <b>${esc(active?.name || 'друг')}</b>… Ответ появится в диалоге, как только он(а) его отправит.</div>`;
+    writerArea = `<div class="turn-banner">✍️ Сейчас отвечает <b>${esc(activeName)}</b>… Реплика появится здесь, как только он(а) её отправит.</div>`;
   }
 
   return `<div class="game-card card talk-card">
     <div class="story-prompt talk-prompt">
+      ${scenario}
       <div class="q-meta">
         <span class="topic-chip">${TOPIC_ICONS[prompt.topic] || '🌍'} ${TOPIC_TITLES[prompt.topic] || prompt.topic || ''}</span>
-        <span class="level-chip">уровень ${esc(prompt.level || '')}</span>
-        <span class="kind-chip">${kindLabel}</span>
+        <span class="level-chip">${isActive ? 'твой ход' : esc(activeName)} · ${esc(prompt.level || '')}</span>
+        ${move.title ? `<span class="kind-chip">${esc(move.icon || '💬')} ${esc(move.title)}</span>` : ''}
       </div>
-      <p class="prompt-text">${esc(prompt.text || '')}</p>
-      ${prompt.ru ? `<p class="prompt-ru">${esc(prompt.ru)}</p>` : ''}
+      ${replyQuote}
+      ${promptText}
       ${prompt.task ? `<p class="prompt-task">🎯 ${esc(prompt.task)}</p>` : ''}
       <div class="prompt-actions">
-        <button type="button" class="btn btn-small btn-secondary" data-action="listen" data-text="${esc(prompt.text || '')}">🔊 Послушать</button>
+        <button type="button" class="btn btn-small btn-secondary" data-action="listen" data-text="${esc(prompt.text || '')}">🔊 ${prompt.kind === 'start' ? 'Послушать вопрос' : 'Послушать задание'}</button>
       </div>
     </div>
-    ${hints}
-    <div class="story-lines talk-history">${history}</div>
+    ${phrases}
+    ${vocab}
+    <div class="talk-history">${history}</div>
     ${writerArea}
   </div>`;
 }
@@ -1066,7 +1144,7 @@ function finishHtml(s) {
     extra = `<div class="final-story">${storyLinesHtml(s, g.lines, false)}</div>`;
   }
   if (g.mode === 'talk' && g.answers && g.answers.length) {
-    extra = `<div class="final-story talk-final">${talkAnswersHtml(s, g.answers)}</div>`;
+    extra = `<div class="final-story talk-final">${talkTranscriptHtml(s, g.answers)}</div>`;
   }
   if (g.mode === 'learn') {
     extra = learnReviewHtml(g);

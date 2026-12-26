@@ -97,9 +97,9 @@ async function main() {
     if (g.mode === 'talk' && g.phase === 'answering' && g.active === pid && !acted.has(key('talk'))) {
       acted.add(key('talk'));
       await sleep(900);
-      // B2 needs 3 sentences and at least 24 words; this text satisfies both.
+      // B2 dialogue needs 3 sentences, 28+ words and a follow-up question.
       await act('talkSubmit', {
-        text: 'I think this topic is really interesting because we can share our ideas together. In my opinion, it helps us understand each other better. For example, we often find new solutions when we discuss it calmly.'
+        text: 'I think this topic is really interesting because we can share our ideas together. In my opinion, it helps us understand each other better. For example, we often find new solutions when we discuss it calmly. What do you think about it?'
       });
       return;
     }

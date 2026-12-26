@@ -14,11 +14,14 @@ const TOPICS = ['gaming', 'movies', 'music', 'general'];
 const AVATARS = ['🎮', '🎬', '🎵', '🦊', '🐼', '🚀', '👾', '🐸', '🎧', '⚡', '🌟', '🍕'];
 const MODE_TITLES = { quiz: 'Викторина', word: 'Объясни и угадай', story: 'Цепочка историй', talk: 'Разговор', learn: 'Учебная часть' };
 // Rounds each game plays unless the room changes them in the lobby (1..20).
-const ROUND_DEFAULTS = { quiz: 8, word: 4, story: 6, talk: 6, learn: 8 };
+// Talk counts messages/replicas: a real dialogue needs at least an opening
+// message and a reply, so its minimum is 2.
+const ROUND_DEFAULTS = { quiz: 8, word: 4, story: 6, talk: 8, learn: 8 };
 const ROUND_MIN = 1;
 const ROUND_MAX = 20;
-// The learning test has 12 questions per level, so it can't be longer than that.
+const ROUND_MIN_BY_MODE = { talk: 2 };
 const ROUND_MAX_BY_MODE = { learn: 12 };
+const minRoundsFor = (mode) => ROUND_MIN_BY_MODE[mode] || ROUND_MIN;
 const maxRoundsFor = (mode) => ROUND_MAX_BY_MODE[mode] || ROUND_MAX;
 // Only timed modes keep a deadline. Talk Time and the learning section are
 // deliberately untimed: players often talk in Discord at their own pace.
@@ -30,7 +33,6 @@ const T = process.env.ENGDUO_FAST
 for (const b of ['A2', 'B2']) {
   C.quizzes[b] = C.quizzes[b].map((q, i) => ({ ...q, id: `q-${b}-${i}` }));
   C.words[b] = C.words[b].map((w, i) => ({ ...w, id: `w-${b}-${i}` }));
-  C.talks[b] = C.talks[b].map((t, i) => ({ ...t, id: `t-${b}-${i}` }));
   C.stories[b] = C.stories[b].map((s, i) => ({ ...s, id: `s-${b}-${i}` }));
 }
 
@@ -193,6 +195,18 @@ function buildGameView(room, viewerId) {
     base.minWords = g.minWords;
     base.bonusWords = g.bonusWords;
     base.minSentences = g.minSentences;
+    base.requiresQuestion = g.requiresQuestion;
+    base.scenario = g.scenario
+      ? {
+          id: g.scenario.id,
+          topic: g.scenario.topic,
+          title: g.scenario.title,
+          titleRu: g.scenario.titleRu,
+          setup: g.scenario.setup,
+          setupRu: g.scenario.setupRu,
+          vocab: g.scenario.vocab
+        }
+      : null;
   } else if (g.mode === 'learn') {
     const order = currentOrder(room);
     const me = room.players[viewerId];
@@ -341,19 +355,10 @@ function storyRulesFor(level) {
   }
 }
 
-function talkRulesFor(level) {
-  switch (level) {
-    case 'A1':
-      return { minWords: 4, bonusWords: 10, minSentences: 1, task: 'Ответь 1–2 простыми предложениями.' };
-    case 'A2':
-      return { minWords: 6, bonusWords: 14, minSentences: 1, task: 'Ответь 1–2 предложениями и объясни почему.' };
-    case 'B1':
-      return { minWords: 14, bonusWords: 28, minSentences: 2, task: 'Ответь 2–3 предложениями: мнение + причина.' };
-    case 'B2':
-      return { minWords: 24, bonusWords: 45, minSentences: 3, task: 'Ответь 3–4 предложениями: мнение → причина → пример или деталь.' };
-    default:
-      return { minWords: 6, bonusWords: 14, minSentences: 1, task: 'Ответь 1–2 предложениями и объясни почему.' };
-  }
+// Talk rules live in content.js (talkLevels). Each level has its own minimum
+// length, sentence count and task wording, so the pair can mix A1 with B2.
+function talkLevelRules(level) {
+  return C.talkLevels[level] || C.talkLevels.A2;
 }
 
 // ---------------------------------------------------------------------------
@@ -375,7 +380,8 @@ function startGame(room, pid, mode) {
   for (const p of Object.values(room.players)) p.streak = 0;
   const rounds = room.settings[mode];
   room.game = null;
-  sys(room, `${room.players[pid].name} запускает игру «${MODE_TITLES[mode]}» (раундов: ${rounds})`);
+  const unit = mode === 'talk' ? 'реплик' : mode === 'learn' ? 'вопросов' : 'раундов';
+  sys(room, `${room.players[pid].name} запускает игру «${MODE_TITLES[mode]}» (${unit}: ${rounds})`);
   if (mode === 'quiz') startQuiz(room, rounds);
   else if (mode === 'word') startWord(room, rounds);
   else if (mode === 'story') startStory(room, rounds);
@@ -751,8 +757,10 @@ function learnNext(room, pid) {
 }
 
 // ----- Talk Time -------------------------------------------------------------
-// A text-first conversation game: each turn the active player gets a topic and
-// a question / sentence task tuned to their level. No microphone required.
+// A text-first dialogue: the pair shares one scenario, the opening message
+// starts it, every reply reacts to the partner and asks a follow-up question,
+// and the last message wraps it up. Level-specific rules and phrase hints keep
+// mixed-level pairs fair. No microphone or timer is needed.
 
 function wordsRu(n) {
   const m10 = n % 10;
@@ -770,6 +778,27 @@ function sentencesRu(n) {
   return 'предложений';
 }
 
+const TALK_MIDDLE_MOVES = ['respond', 'example', 'opinion', 'challenge', 'connect', 'reflect'];
+
+function pickDialogueScenario(room) {
+  // Prefer the topics the players actually picked; "general" is only a
+  // fallback here, unlike the other content pools where it is always added.
+  const chosen = new Set();
+  for (const p of Object.values(room.players)) {
+    for (const t of p.interests || []) if (TOPICS.includes(t)) chosen.add(t);
+  }
+  const preferred = C.dialogueScenarios.filter((s) => chosen.has(s.topic));
+  if (preferred.length) return rand(preferred);
+  const general = C.dialogueScenarios.filter((s) => s.topic === 'general');
+  return rand(general.length ? general : C.dialogueScenarios);
+}
+
+function talkMoveId(index, total) {
+  if (index === 0) return 'start';
+  if (index === total - 1) return 'close';
+  return TALK_MIDDLE_MOVES[(index - 1) % TALK_MIDDLE_MOVES.length];
+}
+
 function startTalk(room, rounds) {
   const order = currentOrder(room);
   room.game = {
@@ -780,12 +809,13 @@ function startTalk(room, rounds) {
     active: order[0],
     phase: 'answering',
     scores: zero(order),
-    used: new Set(),
+    scenario: pickDialogueScenario(room),
     answers: [],
     prompt: null,
-    minWords: 6,
-    bonusWords: 14,
-    minSentences: 1,
+    minWords: 0,
+    bonusWords: 0,
+    minSentences: 0,
+    requiresQuestion: false,
     deadline: 0,
     winner: null
   };
@@ -798,14 +828,56 @@ function nextTalkPrompt(room, first) {
   if (g.index >= g.rounds) return finishGame(room);
   g.active = g.order[g.index % g.order.length];
   const p = room.players[g.active];
-  const list = C.talks[C.bucket(p.level)] || C.talks.A2;
-  const item = pickItem(list, roomTopics(room), g.used);
-  g.used.add(item.id);
-  const rules = talkRulesFor(p.level);
-  g.prompt = { ...item, level: p.level, task: rules.task };
+  const level = C.talkLevels[p.level] ? p.level : 'A2';
+  const rules = talkLevelRules(level);
+  const moveId = talkMoveId(g.index, g.rounds);
+  const isStart = g.index === 0;
+  const isLast = g.index === g.rounds - 1;
+  const requiresQuestion = !isLast;
+  const move = C.talkMoves[moveId];
+  const phrase = C.talkPhrases[level];
+  const scenario = g.scenario;
+  const last = g.answers.length ? g.answers[g.answers.length - 1] : null;
+  const opener = scenario.openers[level] || scenario.openers.A2;
+
+  g.prompt = {
+    kind: isStart ? 'start' : isLast ? 'closing' : 'reply',
+    scenarioId: scenario.id,
+    topic: scenario.topic,
+    scenarioTitle: scenario.title,
+    scenarioTitleRu: scenario.titleRu,
+    setup: scenario.setup,
+    setupRu: scenario.setupRu,
+    vocab: scenario.vocab,
+    level,
+    move: { id: moveId, icon: move.icon, title: move.title, en: move.en },
+    replyTo: last
+      ? {
+          pid: last.pid,
+          name: last.name,
+          level: last.level || null,
+          text: last.text
+        }
+      : null,
+    // Starting message shows the scenario opener itself. Every later message
+    // shows an English instruction to react to the partner first.
+    text: isStart
+      ? opener.text
+      : `${move.enGoal}${requiresQuestion ? ' Ask a follow-up question.' : ''}`,
+    ru: isStart ? opener.ru : '',
+    task: `${move.goal} ${isStart ? rules.startTask : isLast ? rules.closeTask : rules.task}`,
+    placeholder: isLast ? rules.closePlaceholder : rules.placeholder,
+    hints: {
+      answers: isStart ? phrase.answers : [],
+      reactions: isStart ? [] : phrase.reactions,
+      questions: requiresQuestion ? phrase.questions : []
+    },
+    requiresQuestion
+  };
   g.minWords = rules.minWords;
   g.bonusWords = rules.bonusWords;
   g.minSentences = rules.minSentences;
+  g.requiresQuestion = requiresQuestion;
   g.phase = 'answering';
   g.deadline = 0; // no timer: the pair talks in Discord at their own pace
   broadcast(room);
@@ -823,8 +895,8 @@ function talkSubmit(room, pid, text) {
   if (g.phase !== 'answering') return err('Сейчас нельзя ответить.');
   if (pid !== g.active) return err('Сейчас отвечает другой игрок — подожди своей очереди.');
   const clean = String(text || '').replace(/\s+/g, ' ').trim();
-  if (!clean) return err('Напиши свой ответ на английском.');
-  if (clean.length > 800) return err('Слишком длинный ответ (максимум 800 символов).');
+  if (!clean) return err('Напиши свою реплику на английском.');
+  if (clean.length > 800) return err('Слишком длинная реплика (максимум 800 символов).');
   const words = clean.split(' ').filter(Boolean);
   if (words.length < g.minWords) {
     return err(`Слишком коротко — для твоего уровня нужно хотя бы ${g.minWords} ${wordsRu(g.minWords)}.`);
@@ -832,16 +904,30 @@ function talkSubmit(room, pid, text) {
   if (countSentences(clean) < g.minSentences) {
     return err(`Нужно минимум ${g.minSentences} ${sentencesRu(g.minSentences)} — раздели их точками.`);
   }
+  if (g.requiresQuestion && !/\?/.test(clean)) {
+    return err('Чтобы диалог продолжался, задай партнёру встречный вопрос — в конце нужно вопросительное предложение со знаком «?».');
+  }
   const points = 10 + (words.length >= g.bonusWords ? 2 : 0);
   award(room, pid, points);
+  const prompt = g.prompt;
   advanceTalk(room, {
     pid,
     name: room.players[pid].name,
-    prompt: g.prompt.text,
-    promptRu: g.prompt.ru,
+    level: room.players[pid].level,
+    prompt: prompt.text,
+    promptRu: prompt.ru,
+    scenarioId: prompt.scenarioId,
+    kind: prompt.kind,
+    move: prompt.move.id,
+    moveTitle: prompt.move.title,
+    moveIcon: prompt.move.icon,
+    replyTo: prompt.replyTo
+      ? { pid: prompt.replyTo.pid, name: prompt.replyTo.name, text: prompt.replyTo.text }
+      : null,
     text: clean,
     words: words.length,
     sentences: countSentences(clean),
+    askedQuestion: /\?/.test(clean),
     points,
     ts: now()
   });
@@ -927,9 +1013,11 @@ function handleAction(room, pid, body) {
         return err('Количество раундов можно менять в лобби или после окончания игры.');
       }
       const rounds = Number(body.rounds);
+      const min = minRoundsFor(mode);
       const max = maxRoundsFor(mode);
-      if (!Number.isInteger(rounds) || rounds < ROUND_MIN || rounds > max) {
-        return err(`Количество раундов — целое число от ${ROUND_MIN} до ${max}.`);
+      if (!Number.isInteger(rounds) || rounds < min || rounds > max) {
+        const unit = mode === 'talk' ? 'реплик' : mode === 'learn' ? 'вопросов' : 'раундов';
+        return err(`Количество ${unit} — целое число от ${min} до ${max}.`);
       }
       room.settings[mode] = rounds;
       broadcast(room);

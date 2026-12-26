@@ -215,6 +215,23 @@ async function endGame(code, pid) {
 async function main() {
   console.log('EngDuo smoke test against', BASE);
 
+  // --- talk content ---
+  console.log('\n[talk content]');
+  const TALK_LEVELS = ['A1', 'A2', 'B1', 'B2'];
+  check(C.dialogueScenarios.length >= 12, '12 shared dialogue scenarios are available');
+  check(
+    C.dialogueScenarios.every((s) => TALK_LEVELS.every((l) => s.openers[l] && s.openers[l].text && s.openers[l].ru)),
+    'every scenario has an opener and translation for A1/A2/B1/B2'
+  );
+  check(
+    TALK_LEVELS.every((l) => C.talkLevels[l] && C.talkLevels[l].startTask && C.talkLevels[l].task && C.talkLevels[l].closeTask),
+    'every level has start/reply/closing wording'
+  );
+  check(
+    TALK_LEVELS.every((l) => C.talkPhrases[l].answers.length && C.talkPhrases[l].reactions.length && C.talkPhrases[l].questions.length),
+    'every level has answer, reaction and question phrases'
+  );
+
   // --- join ---
   console.log('\n[join]');
   const j1 = await post('/api/join', { name: 'Аня', level: 'A2', interests: ['gaming', 'movies', 'music'], avatar: '🎮' });
@@ -253,9 +270,9 @@ async function main() {
 
   // --- flexible rounds setting ---
   console.log('\n[rounds setting]');
-  let sr = await act(code, p1, { type: 'setRounds', mode: 'talk', rounds: 2 });
-  check(sr.ok, 'talk rounds can be set to 2');
-  const settingsState = await c2.wait((s) => s.settings && s.settings.talk === 2, 4000, 'settings broadcast');
+  let sr = await act(code, p1, { type: 'setRounds', mode: 'talk', rounds: 3 });
+  check(sr.ok, 'talk rounds can be set to 3');
+  const settingsState = await c2.wait((s) => s.settings && s.settings.talk === 3, 4000, 'settings broadcast');
   check(
     settingsState.settings.quiz === 8 && settingsState.settings.word === 4 && settingsState.settings.story === 6 && settingsState.settings.learn === 8,
     'other modes keep their defaults: ' + JSON.stringify(settingsState.settings)
@@ -268,13 +285,15 @@ async function main() {
   check(sr.ok, 'learning test returns to default 8 questions');
   sr = await act(code, p1, { type: 'setRounds', mode: 'talk', rounds: 0 });
   check(!sr.ok, '0 rounds rejected');
+  sr = await act(code, p1, { type: 'setRounds', mode: 'talk', rounds: 1 });
+  check(!sr.ok, 'talk needs at least 2 messages to be a dialogue');
   sr = await act(code, p1, { type: 'setRounds', mode: 'talk', rounds: 21 });
   check(!sr.ok, '21 rounds rejected');
   sr = await act(code, p1, { type: 'setRounds', mode: 'talk', rounds: 2.5 });
   check(!sr.ok, 'fractional rounds rejected');
   sr = await act(code, p1, { type: 'setRounds', mode: 'unknown', rounds: 2 });
   check(!sr.ok, 'unknown game rejected');
-  sr = await act(code, p2, { type: 'setRounds', mode: 'talk', rounds: 2 });
+  sr = await act(code, p2, { type: 'setRounds', mode: 'talk', rounds: 3 });
   check(sr.ok, 'either player can change rounds');
   sr = await act(code, p1, { type: 'startGame', mode: 'quiz' });
   check(sr.ok, 'game starts for the rounds-lock test');
@@ -467,12 +486,36 @@ async function main() {
   console.log('\n[talk]');
   r = await act(code, p1, { type: 'startGame', mode: 'talk' });
   check(r.ok, 'talk game started');
-  const tk1 = await c1.wait((s) => s.game && s.game.mode === 'talk' && s.game.phase === 'answering', 4000, 'talk round 1');
-  await c2.wait((s) => s.game && s.game.mode === 'talk' && s.game.phase === 'answering', 4000, 'talk round 1 for p2');
-  check(tk1.game.total === 2, 'talk uses the configured 2 rounds');
-  check(tk1.game.active === p1, 'talk round 1 belongs to p1');
-  check(tk1.game.prompt && tk1.game.prompt.text && tk1.game.prompt.kind && tk1.game.prompt.task, 'talk prompt and task are shown');
-  check(tk1.game.prompt.level === 'A2' && tk1.game.minWords === 6 && tk1.game.minSentences === 1, 'p1 gets an A2 prompt: 6+ words, 1 sentence');
+  const tk1 = await c1.wait((s) => s.game && s.game.mode === 'talk' && s.game.phase === 'answering', 4000, 'talk message 1');
+  await c2.wait((s) => s.game && s.game.mode === 'talk' && s.game.phase === 'answering', 4000, 'talk message 1 for p2');
+  check(tk1.game.total === 3, 'talk uses the configured 3 messages');
+  check(tk1.game.active === p1, 'talk message 1 belongs to p1');
+  check(
+    tk1.game.prompt && tk1.game.prompt.text && tk1.game.prompt.kind && tk1.game.prompt.task,
+    'talk prompt and task are shown'
+  );
+  check(
+    tk1.game.prompt.kind === 'start' && tk1.game.prompt.move.id === 'start',
+    'first message opens the dialogue'
+  );
+  check(
+    tk1.game.prompt.scenarioTitle && tk1.game.prompt.scenarioId && tk1.game.prompt.setup && tk1.game.scenario,
+    'one shared scenario is shown to both players'
+  );
+  check(
+    tk1.game.prompt.replyTo === null && tk1.game.requiresQuestion === true,
+    'opening message has no previous reply and must ask a question'
+  );
+  check(
+    tk1.game.prompt.level === 'A2' && tk1.game.minWords === 10 && tk1.game.minSentences === 2,
+    'p1 gets A2 dialogue rules: 10+ words, 2 sentences'
+  );
+  check(
+    tk1.game.prompt.hints.answers.length > 0 && tk1.game.prompt.hints.questions.length > 0,
+    'opening message shows answer starters and question phrases for the level'
+  );
+  check(tk1.game.prompt.task.includes('ответ'), 'opening task asks for an answer, not a reaction to a partner');
+  check(tk1.game.prompt.vocab.length > 0, 'scenario vocabulary is shown');
   check(tk1.game.deadline === null, 'talk has no deadline');
   await sleep(4300);
   check(
@@ -480,32 +523,90 @@ async function main() {
     'talk stays open after the old 4-second fast timer would have expired'
   );
   check(tk1.game.answers.length === 0, 'talk starts with an empty dialog');
-  r = await act(code, p2, { type: 'talkSubmit', text: 'I think this topic is really interesting because we can share our ideas together. In my opinion, it helps us understand each other better. For example, we often find new solutions when we discuss it calmly.' });
+  r = await act(code, p2, {
+    type: 'talkSubmit',
+    text: 'I think this topic is really interesting because we can share our ideas together. What do you think?'
+  });
   check(!r.ok, 'p2 cannot answer on p1 turn');
   r = await act(code, p1, { type: 'talkSubmit', text: 'I like' });
-  check(!r.ok, 'too short answer rejected (A2 needs 6 words)');
-  r = await act(code, p1, { type: 'talkSubmit', text: 'I love playing Minecraft with my friend every evening.' });
-  check(r.ok, 'p1 answer accepted');
-  const tk2 = await c2.wait((s) => s.game && s.game.mode === 'talk' && s.game.round === 2 && s.game.phase === 'answering', 4000, 'talk round 2');
-  check(tk2.game.active === p2, 'talk round 2 belongs to p2');
-  check(tk2.game.prompt.level === 'B2' && tk2.game.minWords === 24 && tk2.game.minSentences === 3, 'p2 gets a B2 prompt: 24+ words, 3 sentences');
-  check(tk2.game.prompt.task.includes('3–4'), 'B2 task asks for a detailed answer');
-  check(tk2.game.answers.length === 1 && tk2.game.answers[0].pid === p1 && tk2.game.answers[0].text.includes('Minecraft'), 'p1 answer is kept in the dialog');
-  check(tk2.game.answers[0].points === 10, 'p1 got 10 points for the answer: ' + tk2.game.answers[0].points);
+  check(!r.ok, 'too short reply rejected (A2 needs 10 words)');
+  r = await act(code, p1, { type: 'talkSubmit', text: 'I love playing Minecraft with my friend every evening. It is fun and relaxing.' });
+  check(!r.ok, 'opening reply without a follow-up question rejected');
+  r = await act(code, p1, { type: 'talkSubmit', text: 'I love playing Minecraft with my friend every evening. What games do you like?' });
+  check(r.ok, 'p1 opening reply accepted (A2: answer + question)');
+  const tk2 = await c2.wait((s) => s.game && s.game.mode === 'talk' && s.game.round === 2 && s.game.phase === 'answering', 4000, 'talk message 2');
+  check(tk2.game.active === p2, 'talk message 2 belongs to p2');
+  check(
+    tk2.game.prompt.kind === 'reply' && tk2.game.prompt.move.id === 'respond',
+    'middle message is a reply move, not a new unrelated question'
+  );
+  check(
+    tk2.game.prompt.replyTo && tk2.game.prompt.replyTo.name === 'Аня' && tk2.game.prompt.replyTo.text.includes('Minecraft'),
+    'p2 sees the previous reply to react to'
+  );
+  check(
+    tk2.game.prompt.level === 'B2' && tk2.game.minWords === 28 && tk2.game.minSentences === 3,
+    'p2 gets B2 dialogue rules: 28+ words, 3 sentences'
+  );
+  check(tk2.game.prompt.task.includes('3 предложения'), 'B2 task asks for a detailed three-sentence reply');
+  check(tk2.game.requiresQuestion === true, 'middle reply must end with a question');
+  check(
+    tk2.game.prompt.hints.reactions.length > 0 && tk2.game.prompt.hints.answers.length === 0,
+    'middle reply shows reaction phrases instead of opening answer starters'
+  );
+  check(
+    tk2.game.answers.length === 1 && tk2.game.answers[0].pid === p1 && tk2.game.answers[0].text.includes('Minecraft'),
+    'p1 reply is kept in the dialogue'
+  );
+  check(tk2.game.answers[0].points === 10, 'p1 got 10 points for the opening reply: ' + tk2.game.answers[0].points);
+  check(
+    tk2.game.answers[0].move === 'start' && tk2.game.answers[0].replyTo === null,
+    'the first transcript entry is marked as the start'
+  );
   r = await act(code, p2, {
     type: 'talkSubmit',
-    text: 'I think gaming is useful for many people because it teaches teamwork, patience, and problem-solving, but it should never replace real-life communication with friends and family.'
+    text: 'I agree that games are fun, and I also enjoy playing with friends after school. However, I think a good game needs a clear goal and interesting choices to keep me engaged. In my experience, a difficult challenge makes the whole experience more rewarding.'
   });
-  check(!r.ok, 'B2 one-sentence answer rejected even with 26 words');
+  check(!r.ok, 'B2 three-sentence reply without a question rejected');
   r = await act(code, p2, {
     type: 'talkSubmit',
-    text: 'I think gaming can teach useful skills such as teamwork and problem-solving. However, it should not replace real-life communication with friends. For example, players learn to plan and cooperate under pressure.'
+    text: 'I agree that games are fun, and I also enjoy playing with friends after school. However, I think a good game needs a clear goal and interesting choices to keep me engaged. What do you usually do when a game becomes too difficult?'
   });
-  check(r.ok, 'B2 three-sentence answer accepted');
+  check(r.ok, 'B2 reply with reaction, argument and follow-up question accepted');
+  const tk3 = await c1.wait((s) => s.game && s.game.mode === 'talk' && s.game.round === 3 && s.game.phase === 'answering', 4000, 'talk message 3');
+  check(tk3.game.active === p1, 'talk message 3 returns to p1');
+  check(
+    tk3.game.prompt.kind === 'closing' && tk3.game.prompt.move.id === 'close' && tk3.game.requiresQuestion === false,
+    'the final message closes the dialogue and needs no question'
+  );
+  check(tk3.game.prompt.replyTo && tk3.game.prompt.replyTo.name === 'Боря', 'closing player sees the last reply');
+  check(tk3.game.prompt.hints.questions.length === 0, 'question hints are hidden on the closing message');
+  check(tk3.game.answers.length === 2 && tk3.game.answers[1].kind === 'reply', 'second transcript entry is marked as a reply');
+  r = await act(code, p1, {
+    type: 'talkSubmit',
+    text: 'I usually try a different game or ask my friend for help. Thanks, that was interesting.'
+  });
+  check(r.ok, 'A2 closing reply without a question accepted');
   const finT = await c1.wait((s) => s.game && s.game.mode === 'talk' && s.game.phase === 'finished', 4000, 'talk finished');
-  check(finT.game.answers.length === 2, 'talk finished after 2 rounds with 2 answers');
-  check(finT.game.scores[p1] === 10 && finT.game.scores[p2] === 10, 'talk scores 10/10: ' + JSON.stringify(finT.game.scores));
-  check(finT.game.answers.every((a) => a.prompt && a.prompt.length > 0), 'answers remember their questions');
+  check(finT.game.answers.length === 3, 'talk finished after 3 messages with 3 replies');
+  check(finT.game.scores[p1] === 20 && finT.game.scores[p2] === 10, 'talk scores 20/10: ' + JSON.stringify(finT.game.scores));
+  check(
+    finT.game.answers.every((a) => a.prompt && a.prompt.length > 0 && a.scenarioId && a.level && a.moveTitle),
+    'every reply remembers its prompt, scenario, level and move'
+  );
+  check(
+    finT.game.answers.map((a) => a.kind).join(',') === 'start,reply,closing',
+    'dialogue moves go start -> reply -> closing'
+  );
+  check(
+    finT.game.answers.map((a) => a.move).join(',') === 'start,respond,close',
+    'conversation moves are start -> respond -> close'
+  );
+  check(
+    finT.game.answers[1].replyTo && finT.game.answers[1].replyTo.name === 'Аня' &&
+      finT.game.answers[2].replyTo && finT.game.answers[2].replyTo.name === 'Боря',
+    'replies are linked to the previous speaker'
+  );
   await endGame(code, p1);
   await c1.wait((s) => s.game === null, 3000, 'talk lobby');
 
